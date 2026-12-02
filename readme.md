@@ -176,7 +176,7 @@ Storage and prompt budget are now separate problems:
 
 The part that is easy to get wrong: **a model cannot look something up if it doesn't know the thing exists.** So the prompt also carries an **index of the keys** it had no room for. Without it, "who is Ayşe?" gets "I don't know" while `ayse_sister` sits on disk unread. That index interleaves categories rather than sorting by recency — sorted like the core, a memory with forty preferences pushed the one entry the index existed for off the end.
 
-⚙ → **🧠 MEMORY** shows every stored fact, when it was learned, and a ✕ to forget it. Everything stays in `memory/long_term.json` on your machine.
+**MENU → MEMORY** shows every stored fact, when it was learned, and a ✕ to forget it. Everything stays in `memory/long_term.json` on your machine.
 
 ### ↩️ Undo — it can take back what it did
 
@@ -218,7 +218,7 @@ The token is now issued by the interface. Shutdown, restart and WiFi put a banne
 
 Both audio streams opened with no device argument at all, so they always took whatever the OS called "default" — and on Windows that *moves on its own* the moment you plug a headset in. "JARVIS can't hear me" almost always meant "JARVIS is listening to the webcam".
 
-⚙ → **🎧 AUDIO DEVICES** lets you pick the microphone and the speakers by name. Two things matter more than the dropdown:
+**MENU → AUDIO DEVICES** lets you pick the microphone and the speakers by name. Two things matter more than the dropdown:
 
 **The list is short.** `query_devices()` returns one entry per *device × host API*, not per device — measured on an ordinary Windows machine, **41 entries for what the sound settings show as 4 microphones and 4 speakers.** The same microphone appears four times, under MME, DirectSound, WASAPI and WDM-KS, with nothing to say which is which. That is not a choice, it's a quiz. The picker takes one host API per direction, drops the "Sound Mapper" and "Primary Sound Driver" pseudo-devices that just mean "default", and deduplicates. **41 → 8.**
 
@@ -282,7 +282,19 @@ python setup.py        # creates .venv, installs deps for YOUR OS + the browser 
 
 `setup.py` creates a project-local virtual environment (`.venv`) and installs into that rather than your system Python — on Debian/Ubuntu and other PEP 668 distros, pip refuses to touch the system interpreter directly, and a venv is the right place for a desktop app's dependencies on every OS regardless. It only ever installs what your operating system needs — the Windows-only libraries are skipped automatically on macOS and Linux, and vice-versa — and it checks your Python version up front, so a wrong interpreter fails with a sentence instead of a wall of pip output. `run.sh` / `run.bat` just launch `main.py` with that venv's interpreter; prefer to do it by hand? `.venv/bin/python main.py` (or `.venv\Scripts\python.exe main.py` on Windows) works too.
 
-> ⚠️ **Installation Note:** If you hit a `ModuleNotFoundError` for an OS-specific package, install it into the venv with `.venv/bin/pip install <module_name>` (Windows: `.venv\Scripts\pip.exe install <module_name>`). The optional **wake word** engine is *not* installed here — grab it in one click from **⚙ → WAKE WORD** inside the app.
+> ⚠️ **Installation Note:** If you hit a `ModuleNotFoundError` for an OS-specific package, install it into the venv with `.venv/bin/pip install <module_name>` (Windows: `.venv\Scripts\pip.exe install <module_name>`). The optional **wake word** engine is *not* installed here — grab it in one click from **MENU → WAKE WORD** inside the app.
+
+---
+
+## 🕰️ The interface
+
+Two areas and one menu:
+
+* **The dial** — the assistant, drawn as a watch dial. The light crossing it and the bead on its track speed up while a task runs, the ring in the middle moves with the real voice, and the line under the name says what it is doing (listening, speaking, working, muted). A task in progress shows underneath, with **STOP · ESC** while there is something to stop.
+* **The conversation** — what you said and what it answered, with system lines kept small. One bar to write: **+** attaches a file (or drop it anywhere on the window), the microphone mutes and unmutes (**F4**), the arrow sends.
+* **The header** — **DIRECTION PROJET** and **ÉCOUTE LE COURS**, the clock, and **MENU**: the everyday switches (wake word, push-to-talk, morning brief, fullscreen), the assistant (customise, audio devices, memory, Claude), setup (remote control, auto-start, desktop shortcut, plugins) and the machine's figures.
+
+The theme is dark by default. For the ivory version, add `"ui_theme": "light"` to `config/api_keys.json` and restart; the phone page follows the same setting. The accent colour is chosen in **MENU → CUSTOMISE ASSISTANT** (**DEFAULT** brings back the gold).
 
 ---
 
@@ -294,7 +306,7 @@ Gemini Live keeps the voice: it hears you, speaks, and picks the tool. **Everyth
 
 1. Install Claude Code (or the Claude Code extension for VS Code — its bundled `claude` is found automatically).
 2. In a terminal: `claude setup-token`, sign in, copy the token it prints.
-3. In the app: **⚙ SETUP → ✦ CLAUDE**, paste the token, **SAVE & TEST**. Leave the field empty to use the login Claude Code already has on this machine.
+3. In the app: **MENU → CLAUDE**, paste the token, **SAVE & TEST**. Leave the field empty to use the login Claude Code already has on this machine.
 
 **What Claude does**
 
@@ -307,7 +319,7 @@ Gemini Live keeps the voice: it hears you, speaks, and picks the tool. **Everyth
 | `create_document` | A PDF (printed by Chromium from Claude's HTML) or a slide deck designed by Claude Opus as an agent: it picks an art direction for the subject (never the look of the last decks, or the `style` the user asked for), builds the slides as a web page, checks and fixes them in Chromium, then `core/html_deck.py` converts the page to PowerPoint (design as each slide's background, words as editable text boxes). Each deck also ships as a self-contained web presentation (`.html`) and, unless `motion` is false, a motion-design MP4 made by a second agent. Saved in `Documents/JARVIS/documents` and `Videos/JARVIS/motion`. |
 | `create_motion_video` | Motion design: Claude writes the animation, it is rendered frame by frame on a virtual clock and encoded to H.264, Claude reviews four frames and fixes what it sees. Plays on the HUD; saved in `Videos/JARVIS/motion` with its HTML. |
 
-Switch back to Gemini for everything with **⚙ SETUP → ✦ CLAUDE → GEMINI ONLY**.
+Switch back to Gemini for everything with **MENU → CLAUDE → GEMINI ONLY**.
 
 ---
 
@@ -320,7 +332,7 @@ Most one-shot calls are small and frequent: a phone ringing, a button to find, a
 | [OmniRoute](https://github.com/diegosouzapw/OmniRoute) | `npm install -g omniroute && omniroute` | `http://localhost:20128/v1` |
 | [FreeLLMAPI](https://github.com/tashfeenahmed/freellmapi) | `curl -fsSL https://freellmapi.co/install.sh \| bash` (Docker) | `http://localhost:3001/v1` |
 
-Add your provider keys on the gateway's dashboard, copy the gateway's own key, then **⚙ SETUP → ✦ CLAUDE → FREE GATEWAY**: URL, key, **SAVE & TEST**.
+Add your provider keys on the gateway's dashboard, copy the gateway's own key, then **MENU → CLAUDE → FREE GATEWAY**: URL, key, **SAVE & TEST**.
 
 | Call | Order |
 |---|---|
@@ -391,7 +403,7 @@ Sources can be handed in at creation (`sources`: a brief, a cahier des charges i
 
 ## ◈ Direction Projet — one brief, the whole project
 
-The **◈ DIRECTION PROJET** button in the header swaps the HUD for a page of its own (the activity log stays on the right). Describe the project once — as a **free prompt**, or through a **12-question questionnaire** (type, need, users, must-haves, later, setting, team, deadline, budget, imposed stack, personal data, notes) — tick the phases, and one background job chains them:
+**DIRECTION PROJET** in the header swaps the dial for a page of its own (the conversation stays on the right). Describe the project once — as a **free prompt**, or through a **12-question questionnaire** (type, need, users, must-haves, later, setting, team, deadline, budget, imposed stack, personal data, notes) — tick the phases, and one background job chains them:
 
 | Phase | What runs | Where it lands |
 |---|---|---|
@@ -476,7 +488,7 @@ A specialist's shell access is an allowlist, and a space can only add **named pr
 | **Claude** *(recommended)* | Claude Code signed in with a Claude Pro or Max subscription. Without it Gemini answers everything |
 | **GPU** | **Not required.** The avatar is rendered in software, and so is HUD video |
 | **YouTube on the HUD** | `yt-dlp`, installed by `setup.py`. Without it, local files and direct URLs still play and YouTube links open in the browser with an explanation |
-| **Wake word** *(optional)* | One-click download from ⚙ → WAKE WORD (`openwakeword`, a few MB, fully local) |
+| **Wake word** *(optional)* | One-click download from MENU → WAKE WORD (`openwakeword`, a few MB, fully local) |
 
 ---
 
@@ -558,6 +570,8 @@ Mark LV/
 | Asset | Source | Licence |
 | --- | --- | --- |
 | `core/face_model.obj` | [MediaPipe](https://github.com/google-ai-edge/mediapipe) canonical face model — 468 vertices of measured human face geometry | Apache License 2.0 |
+| `config/fonts/CormorantGaramond-*.ttf` | [Cormorant Garamond](https://fonts.google.com/specimen/Cormorant+Garamond) — the Cormorant Project Authors | SIL Open Font License 1.1 |
+| `config/fonts/Inter-*.ttf` | [Inter](https://fonts.google.com/specimen/Inter) — the Inter Project Authors | SIL Open Font License 1.1 |
 
 ---
 

@@ -18,6 +18,8 @@ import string
 import time
 from pathlib import Path
 
+from memory.config_manager import get_ui_theme
+
 _DEPS_OK = False
 try:
     from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
@@ -578,9 +580,23 @@ class DashboardServer:
             from fastapi.responses import RedirectResponse
             return RedirectResponse(_CRYPTOJS_CDN)
 
+        # The interface's two typefaces (config/fonts, OFL — see credits.json),
+        # served from this machine so the phone shows the same letters as the
+        # desktop window and no request leaves for a font CDN. Only the .ttf
+        # files of that one folder, nothing above it.
+        _font_dir = (BASE_DIR / "config" / "fonts").resolve()
+
+        @app.get("/static/fonts/{name}")
+        async def serve_font(name: str):
+            path = (_font_dir / name).resolve()
+            if path.suffix != ".ttf" or path.parent != _font_dir or not path.is_file():
+                return JSONResponse({"error": "not found"}, status_code=404)
+            return FileResponse(str(path), media_type="font/ttf",
+                                headers={"Cache-Control": "public, max-age=604800"})
+
         @app.get("/login", response_class=HTMLResponse)
         async def login_page():
-            return HTMLResponse(self._login_html)
+            return HTMLResponse(self._login_html.replace("__THEME__", get_ui_theme()))
 
         @app.get("/", response_class=HTMLResponse)
         async def index():
@@ -589,7 +605,8 @@ class DashboardServer:
             # don't send custom headers (location.href doesn't carry Authorization).
             html = (self._app_html
                     .replace("__IP__", self._ip)
-                    .replace("__PORT__", str(self._port)))
+                    .replace("__PORT__", str(self._port))
+                    .replace("__THEME__", get_ui_theme()))
             return HTMLResponse(html)
 
         @app.post("/login")

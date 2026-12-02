@@ -61,6 +61,13 @@ def get_user_name() -> str:
     return load_api_keys().get("user_name", "")
 
 
+def get_ui_theme() -> str:
+    """'dark' (default) or 'light' — the palette of the window and of the
+    phone page. Set "ui_theme": "light" in api_keys.json for ivory paper."""
+    theme = str(load_api_keys().get("ui_theme") or "dark").strip().lower()
+    return theme if theme in ("dark", "light") else "dark"
+
+
 def save_assistant_config(assistant_name: str, user_name: str) -> None:
     """Persist assistant name and user name to config."""
     ensure_config_dir()

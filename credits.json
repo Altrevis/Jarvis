@@ -1,0 +1,19 @@
+{
+  "assets": [
+    {
+      "path": "config/fonts/CormorantGaramond-*.ttf",
+      "source": "https://fonts.google.com/specimen/Cormorant+Garamond",
+      "author": "The Cormorant Project Authors (github.com/CatharsisFonts/Cormorant)",
+      "licence": "OFL-1.1",
+      "notice": "config/fonts/OFL-CormorantGaramond.txt"
+    },
+    {
+      "path": "config/fonts/Inter-*.ttf",
+      "source": "https://fonts.google.com/specimen/Inter",
+      "author": "The Inter Project Authors (github.com/rsms/inter)",
+      "licence": "OFL-1.1",
+      "notice": "config/fonts/OFL-Inter.txt"
+    }
+  ],
+  "dependencies": {}
+}

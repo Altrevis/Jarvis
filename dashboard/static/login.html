@@ -1,24 +1,56 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="__THEME__">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#07090f">
+  <meta name="theme-color" content="#121110">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="JARVIS">
   <title>JARVIS</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    /* The desktop window's typefaces, served by Jarvis itself (config/fonts). */
+    @font-face { font-family: 'Cormorant Garamond'; font-weight: 500; font-display: swap;
+                 src: url('/static/fonts/CormorantGaramond-500.ttf') format('truetype'); }
+    @font-face { font-family: 'Cormorant Garamond'; font-style: italic; font-weight: 400; font-display: swap;
+                 src: url('/static/fonts/CormorantGaramond-400Italic.ttf') format('truetype'); }
+    @font-face { font-family: 'Inter'; font-weight: 400; font-display: swap;
+                 src: url('/static/fonts/Inter-400.ttf') format('truetype'); }
+    @font-face { font-family: 'Inter'; font-weight: 600; font-display: swap;
+                 src: url('/static/fonts/Inter-600.ttf') format('truetype'); }
+    /* Warm black, ivory text, one champagne-gold accent — as on the desktop.
+       data-theme is set by the server from "ui_theme" in api_keys.json. */
     :root {
-      --bg:     #07090f;
-      --card:   rgba(255,255,255,0.04);
-      --border: rgba(255,255,255,0.08);
-      --accent: #6366f1;
-      --adim:   rgba(99,102,241,0.15);
-      --text:   #dde3ed;
-      --muted:  #5e6a7e;
+      --bg:     #121110;
+      --card:   #1c1a17;
+      --border: #2f2a24;
+      --accent: #c9a96b;
+      --adim:   #2b2519;
+      --text:   #e6dfd2;
+      --ink:    #f7f2e8;
+      --muted:  #8a8174;
+      --red:    #dd8476;
+      --field:  #100f0d;
+      --field-b: #4a4237;
+      --hint:   #6f675c;
+      --serif:  'Cormorant Garamond', Garamond, Georgia, serif;
+      --sans:   Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+    :root[data-theme="light"] {
+      --bg:     #f6f2ea;
+      --card:   #fbf9f5;
+      --border: #e3dacb;
+      --accent: #8b6b30;
+      --adim:   #efe5d0;
+      --text:   #2b2620;
+      --ink:    #16120e;
+      --muted:  #7d7366;
+      --red:    #9c3a32;
+      --field:  #fffdf9;
+      --field-b: #cdbfa6;
+      --hint:   #b5ab9d;
     }
     html { height: 100%; background: var(--bg); -webkit-text-size-adjust: 100%; }
     /* min-height, not height: with the keyboard open the card may be taller
@@ -27,7 +59,7 @@
       min-height: 100%;
       background: var(--bg);
       color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      font-family: var(--sans);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -41,22 +73,24 @@
       padding: 44px 36px;
       background: var(--card);
       border: 1px solid var(--border);
-      border-radius: 22px;
+      border-radius: 2px;
       text-align: center;
     }
     .logo {
-      font-size: 28px;
-      font-weight: 700;
+      font-family: var(--serif);
+      font-size: 38px;
+      font-weight: 500;
       letter-spacing: 10px;
-      margin-bottom: 6px;
+      color: var(--ink);
+      margin-bottom: 4px;
     }
     .logo em { color: var(--accent); font-style: normal; }
     .sub {
-      font-size: 11px;
-      color: var(--muted);
-      letter-spacing: 3px;
-      text-transform: uppercase;
-      margin-bottom: 10px;
+      font-family: var(--serif);
+      font-style: italic;
+      font-size: 17px;
+      color: var(--accent);
+      margin-bottom: 14px;
     }
     .hint {
       font-size: 12px;
@@ -71,13 +105,13 @@
     .key-input {
       width: 100%;
       padding: 18px 14px;
-      background: rgba(255,255,255,0.05);
-      border: 1.5px solid var(--border);
-      border-radius: 14px;
-      color: var(--text);
-      font-size: 30px;
-      font-weight: 700;
-      font-family: 'Courier New', monospace;
+      background: var(--field);
+      border: 1px solid var(--field-b);
+      border-radius: 2px;
+      color: var(--ink);
+      font-size: 34px;
+      font-weight: 500;
+      font-family: var(--serif);
       text-align: center;
       letter-spacing: 10px;
       text-transform: uppercase;
@@ -86,31 +120,31 @@
       caret-color: var(--accent);
     }
     .key-input::placeholder {
-      color: rgba(94,106,126,0.5);
+      color: var(--hint);
       letter-spacing: 6px;
-      font-size: 20px;
+      font-size: 22px;
     }
     .key-input:focus {
       border-color: var(--accent);
-      background: var(--adim);
-      box-shadow: 0 0 0 3px rgba(99,102,241,0.12);
+      box-shadow: 0 0 0 3px var(--adim);
     }
     .err {
       font-size: 12px;
-      color: #f87171;
+      color: var(--red);
       min-height: 18px;
       margin-bottom: 14px;
     }
     .btn {
       width: 100%;
-      padding: 14px;
-      background: var(--accent);
-      color: #fff;
-      font-size: 12px;
-      font-weight: 700;
+      padding: 15px;
+      background: var(--ink);
+      color: var(--bg);
+      font-family: var(--sans);
+      font-size: 11px;
+      font-weight: 600;
       letter-spacing: 3px;
       border: none;
-      border-radius: 12px;
+      border-radius: 2px;
       cursor: pointer;
       transition: opacity 0.15s, transform 0.1s;
     }
@@ -131,10 +165,10 @@
       overflow-wrap: anywhere;
     }
     .voice-note code {
-      background: rgba(255,255,255,0.07);
+      background: var(--adim);
       padding: 1px 4px;
-      border-radius: 3px;
-      font-family: 'Courier New', monospace;
+      border-radius: 2px;
+      font-family: monospace;
       font-size: 9px;
     }
     #reconnecting {
@@ -145,8 +179,8 @@
     }
     /* ── PHONE ── */
     @media (max-width: 400px) {
-      .card { padding: 32px 20px; border-radius: 18px; }
-      .logo { font-size: 24px; letter-spacing: 8px; }
+      .card { padding: 32px 20px; }
+      .logo { font-size: 32px; letter-spacing: 8px; }
       .hint { margin-bottom: 22px; }
       .key-input { font-size: 26px; letter-spacing: 8px; padding: 16px 10px; }
     }
