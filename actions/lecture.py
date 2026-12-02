@@ -19,31 +19,35 @@ HOW
       and at temperature 0 (see the note above _transcript_prompt): the
       transcription is done while the lecture goes on, and stopping only
       waits for the last segment.
-    - Then one more call reads the whole transcription, writes the synthesis
-      — what the teacher stressed, the instructions and dates included — and
-      the PDF (Chromium, as create_document renders it) opens: the synthesis
-      first, the timestamped transcription after it.
+    - Then one more call reads the whole transcription and writes the
+      synthesis — what the teacher stressed, the instructions and dates
+      included — and its PDF (Chromium, as create_document renders it) opens.
     - Gemini only (core.gemini.direct): Claude takes no audio, and the user
       asked for this one to stay on Gemini.
 
-WHAT IS KEPT ON DISK, AND WHY
-    Everything finish() needs is in the folder — the audio, segments.json (when
-    each segment starts) and the transcription — so a segment Gemini could not
-    transcribe during the lecture (no network, quota) is done at the end, and a
-    lecture cut short by Jarvis closing can still be finished later:
-        python -m actions.lecture "<the lecture's folder>"
+ONLY THE SYNTHESIS IS KEPT (the user's choice, 2026-12-02)
+    A segment's audio is erased as soon as Gemini has transcribed it; the
+    transcription is a working draft, erased once the synthesis is written.
+    While the lecture runs, the working folder holds what finish() still
+    needs — the audio not yet transcribed, segments.json (when each segment
+    starts), the transcription — so a segment Gemini could not take during
+    the lecture (no network, quota) is tried again at the end. A part it
+    never took is named in the synthesis, and its audio goes anyway.
+    Two cases keep the draft, because erasing it would lose the lecture:
+    Gemini took no segment at all (the audio stays), or could not write the
+    synthesis (the transcription stays). Then, or after Jarvis closed mid-
+    lecture, this finishes it — and erases the draft:
+        python -m actions.lecture "<the lecture's working folder>"
 
 COST
     Gemini counts audio at 32 tokens a second: about 19 000 tokens per ten
     minutes, 175 000 for an hour and a half, plus the text it writes. A
     segment with nothing audible (a break, a dead microphone) is not sent.
 
-FILES — <Documents>/JARVIS/cours/<date heure>/
-    audio/segment-01.mp3 …           the lecture, to listen to again
-    transcription/segment-01.md …    what was said, segment by segment
-    segments.json                    when each segment starts, how long, how loud
-    synthese.md                      synthesis + transcription, plain editable text
-    <titre>.html, <titre>.pdf
+FILES — <Documents>/JARVIS/cours/
+    <date heure> — <titre>.pdf    the synthesis
+    <date heure> — <titre>.md     the same, as plain editable text
+    <date heure>/                 the working folder, while the lecture runs only
 """
 from __future__ import annotations
 
@@ -133,9 +137,8 @@ def _synthesis_prompt(transcript: str, seconds: float) -> str:
         ("À retenir absolument",
          "chaque passage où l'enseignant signale que c'est important — « c'est important », "
          "« retenez », « à savoir », « ce sera à l'examen », « je le répète », une formule ou "
-         "une définition qu'il répète. Une puce par point, qui commence par « ⚠ », avec "
-         "l'horodatage [H:MM:SS] du passage pris dans la transcription. N'en oublie aucun ; "
-         "« Aucun point signalé. » s'il n'y en a pas."),
+         "une définition qu'il répète. Une puce par point, qui commence par « ⚠ ». N'en "
+         "oublie aucun ; « Aucun point signalé. » s'il n'y en a pas."),
         ("Notions et définitions",
          "une puce par notion : « **terme** : définition », la définition telle que "
          "l'enseignant la donne ; pour une notion qu'il cite sans la définir, écris « (citée, "
@@ -143,13 +146,14 @@ def _synthesis_prompt(transcript: str, seconds: float) -> str:
         ("Exemples et méthodes", "les exemples, démonstrations et méthodes du cours."),
         ("Consignes et dates",
          "les devoirs, rendus, dates, examens et lectures demandés : une puce par consigne, qui "
-         "commence par « 📌 », avec son horodatage ; « Aucune. » s'il n'y en a pas."),
+         "commence par « 📌 » ; « Aucune. » s'il n'y en a pas."),
         ("Questions pour réviser", "5 questions numérotées."),
     )
     return (
         f"Voici la transcription d'un cours de {max(1, round(seconds / 60))} minute(s), segment "
-        f"par segment ; [H:MM:SS] donne le moment de chaque paragraphe dans le cours. Rédige la "
-        f"synthèse du cours en français, en Markdown, pour un étudiant qui révise.\n"
+        f"par segment. Rédige la synthèse du cours en français, en Markdown, pour un étudiant "
+        f"qui révise : elle est tout ce qu'il gardera du cours — ni l'audio ni la transcription "
+        f"ne sont conservés —, alors n'y mets aucun horodatage et n'y perds rien d'important.\n"
         f"La transcription vient de la reconnaissance vocale : un mot qui ne fait pas sens dans "
         f"le contexte est une erreur d'écoute — corrige-le d'après le contexte, ou laisse-le de "
         f"côté, ne le recopie pas.\n"
@@ -298,15 +302,13 @@ _CSS = """
                 list-style: none; margin-left: -14px; }
     .time { color: #667085; font-family: "DejaVu Sans Mono", monospace; font-size: 8.5pt; }
     code { background: #f2f4f7; padding: 0 3px; border-radius: 3px; }
-    .transcript { break-before: page; }
-    .transcript h2.segment { color: #667085; font-size: 10.5pt; letter-spacing: 1px; }
-    .transcript p { margin: 0 0 6px; }
-    .missing { color: #b42318; }
 """
 
 
-def _page(title: str, meta: str, synthesis: str, transcript: list[tuple[str, str]]) -> str:
-    parts = [
+def _page(title: str, meta: str, synthesis: str) -> str:
+    """The synthesis as a printable page — and nothing else: the transcription
+    it was written from is not kept."""
+    return "\n".join([
         "<!DOCTYPE html>",
         '<html lang="fr">',
         "<head>",
@@ -322,14 +324,10 @@ def _page(title: str, meta: str, synthesis: str, transcript: list[tuple[str, str
         "  <main>",
         md_to_html(synthesis, indent=2),
         "  </main>",
-        '  <section class="transcript">',
-        "    <h1>Transcription</h1>",
-    ]
-    for heading, body in transcript:
-        parts.append(f'    <h2 class="segment">{html.escape(heading)}</h2>')
-        parts.append(md_to_html(body, indent=2))
-    parts += ["  </section>", "</body>", "</html>", ""]
-    return "\n".join(parts)
+        "</body>",
+        "</html>",
+        "",
+    ])
 
 
 # ── The lecture ──────────────────────────────────────────────────────────────
@@ -524,8 +522,36 @@ class Lecture:
                 return False
             text = _absolute_times(text, seg)
         self._text_path(seg).write_text(text.strip() + "\n", encoding="utf-8")
+        mp3.unlink(missing_ok=True)          # transcribed: the audio is not kept
         self.transcribed += 1
         return True
+
+    # ── what is erased ──
+    # Only the synthesis is kept (the user's choice, 2026-12-02). Files are
+    # removed by name — segment-NN.*, segments.json — never by deleting a whole
+    # tree: finish() also runs on a folder given on the command line.
+    def _erase_audio(self) -> None:
+        for f in (self.folder / "audio").glob("segment-*.*"):
+            if f.suffix in (".wav", ".mp3"):
+                f.unlink(missing_ok=True)
+        self._rmdir(self.folder / "audio")
+
+    def _erase_work(self) -> None:
+        """Everything but the synthesis: the audio, the transcription, the
+        index, and the working folder once it is empty."""
+        self._erase_audio()
+        for f in (self.folder / "transcription").glob("segment-*.md"):
+            f.unlink(missing_ok=True)
+        self._rmdir(self.folder / "transcription")
+        (self.folder / "segments.json").unlink(missing_ok=True)
+        self._rmdir(self.folder)
+
+    @staticmethod
+    def _rmdir(path: Path) -> None:
+        try:
+            path.rmdir()                     # only when empty
+        except OSError:
+            pass
 
     # ── the synthesis ──
     @classmethod
@@ -540,12 +566,14 @@ class Lecture:
 
     def finish(self, progress=print) -> Path:
         """Wait for the transcription, do what is missing, write the synthesis
-        and the PDF, open it. Returns the PDF."""
+        and its PDF next to the working folder, erase everything else, open
+        the PDF. Returns it."""
         if self._stream is not None:
             self.stop()
         for t in self._threads:
             t.join()
         if not self.index:
+            self._erase_work()
             raise RuntimeError("Rien n'a été enregistré.")
         for seg in self.index:                       # what failed during the lecture
             if not self._text_path(seg).is_file():
@@ -554,23 +582,30 @@ class Lecture:
 
         texts, missing = [], []
         for seg in self.index:
-            head = (f"Segment {seg['index']} — {_clock(seg['start'])} à "
-                    f"{_clock(seg['start'] + seg['seconds'])}")
             path = self._text_path(seg)
             if not path.is_file():
                 missing.append(seg)
-                texts.append((head, "*Ces minutes n'ont pas pu être transcrites : Gemini n'a "
-                                    f"pas répondu. L'audio est dans audio/{seg['file']}.*"))
                 continue
             text = path.read_text(encoding="utf-8").strip()
             if text.startswith(_NOTHING):
                 continue                              # a break: nothing to show
+            head = (f"Segment {seg['index']} — {_clock(seg['start'])} à "
+                    f"{_clock(seg['start'] + seg['seconds'])}")
             texts.append((head, _demote(text)))
         total = sum(s["seconds"] for s in self.index)
-        heard = [body for _, body in texts if not body.startswith("*Ces minutes")]
-        if not heard:
-            raise RuntimeError("Aucune parole n'a été entendue : vérifie le micro choisi "
-                               f"dans ⚙ AUDIO. L'audio est gardé dans {self.folder}.")
+        if not texts and missing:
+            # Gemini took none of it (no network, an outage): erasing the audio
+            # now would lose the whole lecture. Kept until it can be done.
+            raise RuntimeError(
+                f"Gemini n'a pu transcrire aucun passage. L'audio est gardé le temps de "
+                f"réessayer — python -m actions.lecture \"{self.folder}\" — et sera effacé ensuite.")
+        if not texts:
+            self._erase_work()
+            raise RuntimeError("Aucune parole n'a été entendue : vérifie le micro choisi dans "
+                               "⚙ AUDIO. Rien n'a été gardé.")
+        # Last chance taken: the audio goes now, transcribed or not. A part
+        # Gemini never took is named in the synthesis instead.
+        self._erase_audio()
 
         progress("synthèse du cours …")
         joined = "\n\n".join(f"### {h}\n\n{b}" for h, b in texts)
@@ -586,26 +621,31 @@ class Lecture:
                                              - total)
         when = started.strftime("%d/%m/%Y à %Hh%M")
         if not synthesis:
-            synthesis = (f"# Cours du {when}\n\nLa synthèse n'a pas pu être écrite : Gemini n'a "
-                         f"pas répondu. La transcription est ci-dessous ; relance avec "
-                         f"`python -m actions.lecture \"{self.folder}\"` pour la refaire.")
+            # The one case the transcription outlives the lecture: without it,
+            # nothing of the lecture would be left to summarise later.
+            raise RuntimeError(
+                f"Gemini n'a pas pu écrire la synthèse. La transcription est gardée pour la "
+                f"refaire — python -m actions.lecture \"{self.folder}\" — et sera effacée ensuite.")
+        if missing:
+            synthesis += "\n\n## Passages non transcrits\n\n" + "\n".join(
+                f"- de {_clock(s['start'])} à {_clock(s['start'] + s['seconds'])} : Gemini n'a "
+                f"pas répondu, ce passage manque à la synthèse." for s in missing)
         found = re.search(r"^#\s+(.+)$", synthesis, re.M)
         title = (found.group(1).strip() if found else f"Cours du {when}")[:120]
-        meta = (f"{when} · {_clock(total)} d'écoute · {len(self.index)} segment"
-                f"{'s' if len(self.index) > 1 else ''}"
-                + (f" · {len(missing)} non transcrit{'s' if len(missing) > 1 else ''}"
-                   if missing else ""))
+        meta = f"{when} · {_clock(total)} d'écoute"
 
-        (self.folder / "synthese.md").write_text(
-            f"{synthesis}\n\n---\n\n# Transcription\n\n"
-            + "\n\n".join(f"## {h}\n\n{b}" for h, b in texts) + "\n", encoding="utf-8")
+        # Next to the working folder, which goes: the synthesis is all that stays.
         name = re.sub(r'[\\/:*?"<>|\n]+', " ", title).strip()[:80] or "synthese"
-        page = self.folder / f"{name}.html"
-        page.write_text(_page(title, meta, synthesis, texts), encoding="utf-8")
+        stem, n = f"{self.folder.name} — {name}", 2
+        while (self.folder.parent / f"{stem}.pdf").exists():
+            stem, n = f"{self.folder.name} — {name} ({n})", n + 1
+        md = self.folder.parent / f"{stem}.md"
+        pdf = self.folder.parent / f"{stem}.pdf"
+        md.write_text(synthesis + "\n", encoding="utf-8")
         progress("mise en page du PDF …")
-        pdf = self.folder / f"{name}.pdf"
         from actions.create_document import _html_to_pdf, _open
-        _html_to_pdf(page.read_text(encoding="utf-8"), pdf, {"muted": "98a2b3"})
+        _html_to_pdf(_page(title, meta, synthesis), pdf, {"muted": "98a2b3"})
+        self._erase_work()
         _open(pdf)
         print(f"[Lecture] synthesis: {pdf}")
         return pdf

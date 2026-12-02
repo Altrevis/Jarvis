@@ -7302,8 +7302,9 @@ class MainWindow(QMainWindow):
             """)
             return
         self._lecture_btn.setText("🎓  ÉCOUTE LE COURS")
-        self._lecture_btn.setToolTip("Jarvis écoute le cours en fond, Gemini prend les notes, "
-                                     "et une synthèse PDF est faite à l'arrêt")
+        self._lecture_btn.setToolTip("Jarvis écoute le cours en fond et, à l'arrêt, Gemini en "
+                                     "fait une synthèse PDF — seule la synthèse est gardée, ni "
+                                     "l'audio ni la transcription")
         self._lecture_btn.setStyleSheet(f"""
             QPushButton {{ background: {C.PRI_GHO}; color: {C.PRI};
                 border: 1px solid {C.PRI_DIM}; border-radius: 3px; }}
@@ -7330,8 +7331,9 @@ class MainWindow(QMainWindow):
                               "le chat reste ouvert.")
         self._log.append_log(
             f"SYS: Écoute du cours lancée — Gemini transcrit toutes les "
-            f"{SEGMENT_SECONDS // 60} minutes, dans {lec.folder}. Pense à demander l'accord "
-            f"de l'enseignant avant d'enregistrer.")
+            f"{SEGMENT_SECONDS // 60} minutes et l'audio est effacé aussitôt ; à l'arrêt, seule "
+            f"la synthèse est gardée, dans {lec.folder.parent}. Pense à demander l'accord de "
+            f"l'enseignant avant d'enregistrer.")
         if self._lecture_timer is None:
             self._lecture_timer = QTimer(self)
             self._lecture_timer.setInterval(1000)
