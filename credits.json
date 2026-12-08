@@ -13,6 +13,13 @@
       "author": "The Inter Project Authors (github.com/rsms/inter)",
       "licence": "OFL-1.1",
       "notice": "config/fonts/OFL-Inter.txt"
+    },
+    {
+      "path": "config/fonts/Rajdhani-*.ttf",
+      "source": "https://fonts.google.com/specimen/Rajdhani",
+      "author": "Indian Type Foundry (github.com/itfoundry/rajdhani)",
+      "licence": "OFL-1.1",
+      "notice": "config/fonts/OFL-Rajdhani.txt"
     }
   ],
   "dependencies": {}

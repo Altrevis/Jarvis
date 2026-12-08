@@ -288,13 +288,15 @@ python setup.py        # creates .venv, installs deps for YOUR OS + the browser 
 
 ## 🕰️ The interface
 
-Two areas and one menu:
+A command centre: navy glass cards edged in cyan light round the assistant's core.
 
-* **The dial** — the assistant, drawn as a watch dial. The light crossing it and the bead on its track speed up while a task runs, the ring in the middle moves with the real voice, and the line under the name says what it is doing (listening, speaking, working, muted). A task in progress shows underneath, with **STOP · ESC** while there is something to stop.
+* **The core** — the assistant, drawn as a holographic globe over a projector ring. The globe and its satellites turn faster while a task runs, the ring round it moves with the real voice, and the line under it says what it is doing (listening, speaking, working, muted). A task in progress shows underneath, with **STOP · ESC** while there is something to stop.
+* **The navigation column** — Command Center, **DIRECTION PROJET**, **ÉCOUTE LE COURS**, Memory, AI Engine (Claude), Plugins, Audio Devices, Customise, Remote Control; under them the voice card (meter, microphone, **F4**) and **FOCUS MODE**, which puts the cards away and leaves the core and the conversation.
+* **The cards** — *AI Core overview* (engine, memory, voice, wake word, tasks, system), *Active agents* (the tools running now, then the specialists of `skill_spaces/` on standby), *Mission timeline* (the session's tasks and how they went), *Quick commands* (new project, briefing, `/compact`, remote control), *System monitor* (CPU, RAM, disk), *Memory insights* (one star per memory field, today's tokens) and *LLM status* (Gemini, Claude, gateway, images). Every figure is read from the machine or the configuration; nothing is invented.
 * **The conversation** — what you said and what it answered, with system lines kept small. One bar to write: **+** attaches a file (or drop it anywhere on the window), the microphone mutes and unmutes (**F4**), the arrow sends.
-* **The header** — **DIRECTION PROJET** and **ÉCOUTE LE COURS**, the clock, and **MENU**: the everyday switches (wake word, push-to-talk, morning brief, fullscreen), the assistant (customise, audio devices, memory, Claude), setup (remote control, auto-start, desktop shortcut, plugins) and the machine's figures.
+* **The bars** — on top the status, the date and the time, full screen and the settings gear (wake word, push-to-talk, morning brief, auto-start, desktop shortcut, plugin settings); at the bottom the system, uptime and network, **TALK TO JARVIS** (the microphone) and **BRIEFING**, the start-up briefing on demand.
 
-The theme is dark by default. For the ivory version, add `"ui_theme": "light"` to `config/api_keys.json` and restart; the phone page follows the same setting. The accent colour is chosen in **MENU → CUSTOMISE ASSISTANT** (**DEFAULT** brings back the gold).
+On a narrow window the navigation column keeps its icons only and the lower cards make room for the core. The theme is dark by default. For the daylight version, add `"ui_theme": "light"` to `config/api_keys.json` and restart; the phone page follows the same setting. The accent colour is chosen in **Customise** (**DEFAULT** brings back the cyan).
 
 ---
 
@@ -403,7 +405,7 @@ Sources can be handed in at creation (`sources`: a brief, a cahier des charges i
 
 ## ◈ Direction Projet — one brief, the whole project
 
-**DIRECTION PROJET** in the header swaps the dial for a page of its own (the conversation stays on the right). Describe the project once — as a **free prompt**, or through a **12-question questionnaire** (type, need, users, must-haves, later, setting, team, deadline, budget, imposed stack, personal data, notes) — tick the phases, and one background job chains them:
+**DIRECTION PROJET** in the navigation column swaps the dashboard for a page of its own (the conversation stays on the right). Describe the project once — as a **free prompt**, or through a **12-question questionnaire** (type, need, users, must-haves, later, setting, team, deadline, budget, imposed stack, personal data, notes) — tick the phases, and one background job chains them:
 
 | Phase | What runs | Where it lands |
 |---|---|---|
@@ -572,6 +574,7 @@ Mark LV/
 | `core/face_model.obj` | [MediaPipe](https://github.com/google-ai-edge/mediapipe) canonical face model — 468 vertices of measured human face geometry | Apache License 2.0 |
 | `config/fonts/CormorantGaramond-*.ttf` | [Cormorant Garamond](https://fonts.google.com/specimen/Cormorant+Garamond) — the Cormorant Project Authors | SIL Open Font License 1.1 |
 | `config/fonts/Inter-*.ttf` | [Inter](https://fonts.google.com/specimen/Inter) — the Inter Project Authors | SIL Open Font License 1.1 |
+| `config/fonts/Rajdhani-*.ttf` | [Rajdhani](https://fonts.google.com/specimen/Rajdhani) — Indian Type Foundry | SIL Open Font License 1.1 |
 
 ---
 

@@ -661,6 +661,7 @@ class JarvisLive:
         self.ui.on_memory_reset   = self._on_memory_reset     # MEMORY → RESET ALL
         self.ui.on_engine_change  = self._on_engine_change    # CLAUDE ↔ GEMINI → rebuild session
         self.ui.on_compact        = self.compact              # /compact banner → compact
+        self.ui.on_briefing       = self.briefing             # BRIEFING button → briefing now
         usage.set_compact_notifier(self._on_compact_due)      # every 400k tokens → ask
         self._reconnect_event: asyncio.Event | None = None
         self._reconnect_keep = True   # False → next rebuild drops the resumption handle
@@ -923,6 +924,15 @@ class JarvisLive:
     def _on_compact_due(self, since: int):
         """core/usage: another compact_every() tokens are spent. Any thread."""
         self.ui.ask_compact(since)
+
+    def briefing(self):
+        """BRIEFING in the window: the start-up briefing (greeting, time,
+        last session, news), on demand. Any thread."""
+        loop = getattr(self, "_loop", None)
+        if loop is None or not loop.is_running() or not self.session:
+            self.ui.write_log("SYS: Briefing unavailable — the assistant is not connected yet.")
+            return
+        asyncio.run_coroutine_threadsafe(self._send_startup_briefing(), loop)
 
     async def _compact(self) -> None:
         if self._compacting:

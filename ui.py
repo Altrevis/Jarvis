@@ -52,7 +52,7 @@ except Exception as _e:            # noqa: BLE001 - reported, never fatal
 
 from PyQt6.QtWidgets import (
     QApplication, QButtonGroup, QComboBox, QFileDialog, QFrame, QGridLayout,
-    QHBoxLayout, QLabel, QLineEdit,
+    QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QLineEdit,
     QMainWindow, QPushButton, QScrollArea, QSizePolicy, QSplitter,
     QGraphicsScene, QGraphicsView,
     QStackedWidget, QTextEdit, QVBoxLayout, QWidget, QProgressBar,
@@ -82,84 +82,77 @@ def _read_full_config() -> dict:
 # badge and the readme must never disagree again.
 APP_VERSION  = "MARK LV"
 
-_DEFAULT_W, _DEFAULT_H = 980, 700
-_MIN_W,     _MIN_H     = 820, 580
-_RIGHT_W  = 380    # the conversation column
-_MENU_W   = 300    # the side menu behind MENU
-_HEADER_H = 64
+_DEFAULT_W, _DEFAULT_H = 1440, 900
+_MIN_W,     _MIN_H     = 1080, 660
+_SIDE_W   = 236    # the navigation column on the left
+_SIDE_W_S = 72     # the same, icons only, on a narrow window
+_RIGHT_W  = 370    # the conversation column
+_MENU_W   = 300    # the settings menu, over the conversation
+_HEADER_H = 72     # the top bar: status, clock, settings
+_FOOTER_H = 70     # the bottom bar: system line, TALK, briefing
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 
 
 class C:
-    """The palette: warm black, ivory text and one champagne-gold accent.
+    """The palette of the command centre: deep navy glass, cyan light.
 
-    The page is kept dark and quiet on purpose, so that the assistant itself
-    (the dial drawn by HudCanvas) is the one thing on screen that shines. The
-    names come from the old HUD and are kept so every widget picks the colours
-    up: PRI is the accent, WHITE is the strongest text. _LIGHT below holds the
-    ivory-paper version of the same palette ("ui_theme": "light")."""
-    BG        = "#121110"   # warm black: the page
-    PANEL     = "#1c1a17"   # the log, cards
-    PANEL2    = "#23201c"   # secondary surfaces
-    BORDER    = "#2f2a24"   # hairline
-    BORDER_B  = "#4a4237"   # stronger hairline
-    BORDER_A  = "#3a342c"
-    PRI       = "#c9a96b"   # champagne gold: accent text and lines (8:1 on BG)
-    PRI_DIM   = "#8c7448"   # dim gold: borders, hover
-    PRI_GHO   = "#2b2519"   # gold wash: selected and hover backgrounds
-    ACC       = "#d39a6a"   # cognac: speaking
-    ACC2      = "#d9b562"   # ochre: working
-    GREEN     = "#8fb89b"   # sage: listening, success
-    GREEN_D   = "#6e9a7b"
-    RED       = "#dd8476"   # coral garnet: errors
-    MUTED_C   = "#d98b80"   # microphone off
-    TEXT      = "#e6dfd2"   # ivory: body text
-    TEXT_DIM  = "#8a8174"   # taupe: hints (4.8:1 on BG)
-    TEXT_MED  = "#b0a697"   # warm grey: labels
-    WHITE     = "#f7f2e8"   # the strongest text
-    DARK      = "#181614"   # header and side panels
-    BAR_BG    = "#2a2620"   # the empty part of a bar
+    Cards are dark panes over a near-black page, edged with a cyan hairline;
+    the accent (PRI) is the light of the interface and follows the colour
+    picker. The names come from earlier versions and are kept so every widget
+    picks the colours up: PRI is the accent, WHITE is the strongest text.
+    _LIGHT below holds the daylight version ("ui_theme": "light")."""
+    BG        = "#040a14"   # the page: navy black
+    PANEL     = "#0a1526"   # cards
+    PANEL2    = "#0e1d33"   # rows inside a card, hover
+    BORDER    = "#15304b"   # hairline
+    BORDER_B  = "#1f4a6e"   # stronger hairline
+    BORDER_A  = "#183b5a"
+    PRI       = "#38d6ff"   # cyan: accent text, lines, the core
+    PRI_DIM   = "#1d7ea6"   # dim cyan: borders, hover
+    PRI_GHO   = "#0b2a42"   # cyan wash: selected and hover backgrounds
+    ACC       = "#ff9f5a"   # orange: speaking, high load
+    ACC2      = "#ffc94d"   # amber: working, warnings, standby
+    GREEN     = "#2fe39a"   # green: listening, success, connected
+    GREEN_D   = "#1fae74"
+    RED       = "#ff5d73"   # red: errors, overdue
+    MUTED_C   = "#ff7a8a"   # microphone off
+    PURPLE    = "#a78bfa"   # memory and agents, as a second accent
+    TEXT      = "#cfe3f5"   # body text
+    TEXT_DIM  = "#6a8aa8"   # hints (5:1 on PANEL)
+    TEXT_MED  = "#93b4cf"   # labels
+    WHITE     = "#eef8ff"   # the strongest text
+    DARK      = "#06101d"   # side column, top and bottom bars
+    BAR_BG    = "#11243a"   # the empty part of a bar or a ring
 
     # Fields and state washes.
-    INPUT     = "#100f0d"   # fields sit a shade below the panel they are on
-    OK_BG     = "#1b2620"   # sage wash: a switch that is on
-    OK_BG_H   = "#21302a"
-    BAD_BG    = "#2b1916"   # garnet wash: off, stop, delete
-    BAD_BG_H  = "#371f1b"
-    BAD_BG_P  = "#442620"
-    WARN_BG   = "#2b2314"   # ochre wash: asks for a decision
-    OVERLAY   = "rgba(28, 26, 23, 250)"   # floating panels
+    INPUT     = "#050d19"   # fields sit a shade below the panel they are on
+    OK_BG     = "#0b2a24"   # green wash: a switch that is on
+    OK_BG_H   = "#0f3a30"
+    BAD_BG    = "#2a0f17"   # red wash: off, stop, delete
+    BAD_BG_H  = "#3a1420"
+    BAD_BG_P  = "#4a1a28"
+    WARN_BG   = "#2a2210"   # amber wash: asks for a decision
+    OVERLAY   = "rgba(10, 21, 38, 250)"   # floating panels
 
-    # The light the dial sits in: a warm glow on the page, a shadow under it.
-    GLOW      = "#c9a96b"
-    GLOW_A    = 22
-    SHADOW    = "#000000"
-    SHADOW_A  = 170
-
-    # The dial: fixed materials, like a watch's, so they do not follow the
-    # accent picker or the theme. Midnight lacquer, champagne gold.
-    LACQUER_IN  = "#26324f"
-    LACQUER_OUT = "#0e1424"
-    GOLD        = "#c9a96b"
-    GOLD_HI     = "#f0dfb4"
-    GOLD_LO     = "#7d6131"
+    # The light the core sits in (alpha of the accent glow on the page).
+    GLOW_A    = 46
 
 
-# The same palette on ivory paper, for "ui_theme": "light" in api_keys.json.
+# The same palette in daylight, for "ui_theme": "light" in api_keys.json.
 # Applied once, at import, before any widget reads a colour.
 _LIGHT = {
-    "BG": "#f6f2ea", "PANEL": "#fbf9f5", "PANEL2": "#f0eadf",
-    "BORDER": "#e3dacb", "BORDER_B": "#cdbfa6", "BORDER_A": "#d8ccb8",
-    "PRI": "#8b6b30", "PRI_DIM": "#b89b66", "PRI_GHO": "#efe5d0",
-    "ACC": "#9a5a2b", "ACC2": "#a27620", "GREEN": "#4d7559", "GREEN_D": "#3b5e46",
-    "RED": "#9c3a32", "MUTED_C": "#a2473f",
-    "TEXT": "#2b2620", "TEXT_DIM": "#8a8073", "TEXT_MED": "#655d53",
-    "WHITE": "#16120e", "DARK": "#f3eee5", "BAR_BG": "#e8e1d4",
-    "INPUT": "#fffdf9", "OK_BG": "#e8efe8", "OK_BG_H": "#dce7de",
-    "BAD_BG": "#f5e5e1", "BAD_BG_H": "#efd6d1", "BAD_BG_P": "#e7c7c1",
-    "WARN_BG": "#f6ecd9", "OVERLAY": "rgba(251, 249, 245, 250)",
-    "GLOW": "#ffffff", "GLOW_A": 160, "SHADOW": "#3c2c14", "SHADOW_A": 80,
+    "BG": "#eaf1f8", "PANEL": "#ffffff", "PANEL2": "#f1f6fb",
+    "BORDER": "#d3e0ec", "BORDER_B": "#b4c9dd", "BORDER_A": "#c6d6e6",
+    "PRI": "#0a7ea8", "PRI_DIM": "#5aa9c9", "PRI_GHO": "#dcf0f8",
+    "ACC": "#c25e14", "ACC2": "#a87400", "GREEN": "#13865a", "GREEN_D": "#0d6a47",
+    "RED": "#c0283f", "MUTED_C": "#c23a4e", "PURPLE": "#6d4fd8",
+    "TEXT": "#1a2b3c", "TEXT_DIM": "#5d7186", "TEXT_MED": "#3f566c",
+    "WHITE": "#08131f", "DARK": "#f5f9fc", "BAR_BG": "#dde7f1",
+    "INPUT": "#ffffff", "OK_BG": "#e2f4ec", "OK_BG_H": "#d3eee2",
+    "BAD_BG": "#fbe6e9", "BAD_BG_H": "#f6d5da", "BAD_BG_P": "#efc2c9",
+    "WARN_BG": "#fbf0d9", "OVERLAY": "rgba(255, 255, 255, 250)",
+    "GLOW_A": 60,
 }
 
 from memory.config_manager import get_ui_theme   # noqa: E402 — needed before the palette is used
@@ -256,21 +249,21 @@ def qcol(h: str, a: int = 255) -> QColor:
 
 # ── Typography ───────────────────────────────────────────────────────────────
 # Two faces, shipped in config/fonts (SIL Open Font Licence, see credits.json)
-# so the window looks the same on a machine that has never seen them: a
-# Garamond for the name, the clock and the figures, a plain sans for the rest.
+# so the window looks the same on a machine that has never seen them: Rajdhani,
+# a squared technical face, for the name, titles, the clock and the figures;
+# Inter for everything that is read.
 FONT_DIR = CONFIG_DIR / "fonts"
-SANS  = ["Inter", "Segoe UI", "Helvetica Neue", "Arial"]
-SERIF = ["Cormorant Garamond", "Garamond", "Georgia", "DejaVu Serif"]
+SANS    = ["Inter", "Segoe UI", "Helvetica Neue", "Arial"]
+DISPLAY = ["Rajdhani", "Inter", "Segoe UI", "Arial"]
 
 
 def _font(size: int, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
-    """The interface face. Bold at label sizes was the old terminal look; here
-    it becomes a medium weight with a little air between the capitals, the way
-    a printed label reads. Bold at title sizes is a panel's title, and titles
-    are set in the display serif."""
+    """The interface face. Bold at label sizes becomes a medium weight with a
+    little air between the capitals, as on an instrument panel. Bold at title
+    sizes is a panel's title, and titles are set in the display face."""
     if weight.value >= QFont.Weight.Bold.value and size >= 11:
-        f = _serif(size + 3, QFont.Weight.DemiBold)
-        f.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 106)
+        f = _display(size + 3, QFont.Weight.Bold)
+        f.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 108)
         return f
     f = QFont()
     f.setFamilies(SANS)
@@ -283,23 +276,21 @@ def _font(size: int, weight: QFont.Weight = QFont.Weight.Normal) -> QFont:
     return f
 
 
-def _serif(size: int, weight: QFont.Weight = QFont.Weight.Medium,
-           italic: bool = False, tabular: bool = False) -> QFont:
-    """The display face: the assistant's name, the clock, the figures.
+def _display(size: int, weight: QFont.Weight = QFont.Weight.DemiBold,
+             italic: bool = False, tabular: bool = False) -> QFont:
+    """The display face: the assistant's name, titles, the clock, the figures.
 
-    Garamond's default figures are old-style, where a 0 reads as an "o"
-    ("oKB/s"); lining figures are asked for instead, and tabular ones for a
-    clock so its width does not wobble every second. Qt 6.7+ only; older Qt
-    keeps the default figures."""
+    Rajdhani is narrow, so it is set one step larger than the text face to
+    read at the same size. Tabular figures are asked for on a clock so its
+    width does not wobble every second (Qt 6.7+; older Qt ignores it).
+    Rajdhani has no italic: `italic` slants it, and is best left off."""
     f = QFont()
-    f.setFamilies(SERIF)
-    f.setPointSize(max(1, int(size)))
+    f.setFamilies(DISPLAY)
+    f.setPointSize(max(1, int(round(size * 1.12))))
     f.setWeight(weight)
     f.setItalic(italic)
-    if hasattr(f, "setFeature"):
-        f.setFeature(QFont.Tag("lnum"), 1)
-        if tabular:
-            f.setFeature(QFont.Tag("tnum"), 1)
+    if tabular and hasattr(f, "setFeature"):
+        f.setFeature(QFont.Tag("tnum"), 1)
     return f
 
 
@@ -307,20 +298,36 @@ def _section_label(text: str) -> QLabel:
     """A section's title: small spaced capitals over a hairline."""
     lbl = QLabel(text)
     lbl.setFont(_font(7, QFont.Weight.Bold))
-    lbl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent; "
+    lbl.setStyleSheet(f"color: {C.PRI}; background: transparent; "
                       f"border: none; border-bottom: 1px solid {C.BORDER}; "
                       f"padding-bottom: 6px;")
     return lbl
 
 
-def _nav_style(colour: str = "", accent: str = "") -> str:
-    """A navigation word in the header: underlined while its page or panel
-    is open, as in a shop's menu bar."""
-    colour, accent = colour or C.TEXT_MED, accent or C.PRI
-    return (f"QPushButton {{ background: transparent; color: {colour}; border: none; "
-            f"border-bottom: 1px solid transparent; padding: 0 2px; margin: 0 12px; }}"
-            f"QPushButton:hover {{ color: {accent}; }}"
-            f"QPushButton:checked {{ color: {accent}; border-bottom: 1px solid {accent}; }}")
+def _side_style(colour: str = "", compact: bool = False) -> str:
+    """A line of the navigation column: an icon and a word on a quiet row,
+    lit with a cyan wash and edge while its page or panel is open."""
+    colour = colour or C.TEXT_MED
+    pad = "0" if compact else "0 0 0 14px"
+    align = "center" if compact else "left"
+    return (f"QPushButton {{ background: transparent; color: {colour}; "
+            f"border: 1px solid transparent; border-radius: 6px; "
+            f"text-align: {align}; padding: {pad}; }}"
+            f"QPushButton:hover {{ background: {C.PANEL2}; color: {C.WHITE}; }}"
+            f"QPushButton:checked {{ background: {C.PRI_GHO}; color: {C.WHITE}; "
+            f"border: 1px solid {C.PRI_DIM}; }}")
+
+
+def _ghost_style(colour: str = "", radius: int = 6) -> str:
+    """A framed button on a card: hairline edge, cyan on hover."""
+    colour = colour or C.TEXT
+    return (f"QPushButton {{ background: {C.PANEL2}; color: {colour}; "
+            f"border: 1px solid {C.BORDER}; border-radius: {radius}px; "
+            f"text-align: left; padding: 0 12px; }}"
+            f"QPushButton:hover {{ border: 1px solid {C.PRI_DIM}; color: {C.WHITE}; "
+            f"background: {C.PRI_GHO}; }}"
+            f"QPushButton:checked {{ border: 1px solid {C.PRI}; color: {C.WHITE}; "
+            f"background: {C.PRI_GHO}; }}")
 
 
 def _row_style(state: bool | None = None, primary: bool = False) -> str:
@@ -337,36 +344,169 @@ def _row_style(state: bool | None = None, primary: bool = False) -> str:
             f"QPushButton:hover {{ color: {C.PRI}; }}")
 
 
-def _line_icon(kind: str, colour: str, size: int = 18) -> QIcon:
-    """A small line icon drawn in code (mic, mic_off, plus, send), so the
-    buttons need no image file and follow the theme's colours."""
+# ── Line icons ───────────────────────────────────────────────────────────────
+# Drawn in code so the buttons need no image file and follow the theme. Each
+# entry draws on a unit square (0..1, y down) scaled to the icon's size.
+
+def _ico_mic(p: QPainter, off: bool = False) -> None:
+    p.drawRoundedRect(QRectF(0.38, 0.12, 0.24, 0.44), 0.12, 0.12)
+    p.drawArc(QRectF(0.26, 0.30, 0.48, 0.40), 180 * 16, 180 * 16)
+    p.drawLine(QPointF(0.5, 0.70), QPointF(0.5, 0.84))
+    p.drawLine(QPointF(0.38, 0.84), QPointF(0.62, 0.84))
+    if off:
+        p.drawLine(QPointF(0.22, 0.14), QPointF(0.78, 0.88))
+
+
+def _ico_lines(p: QPainter, *segments) -> None:
+    for x1, y1, x2, y2 in segments:
+        p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+
+
+def _ico_gear(p: QPainter) -> None:
+    p.drawEllipse(QPointF(0.5, 0.5), 0.13, 0.13)
+    p.drawEllipse(QPointF(0.5, 0.5), 0.27, 0.27)
+    for i in range(8):
+        a = math.radians(i * 45)
+        p.drawLine(QPointF(0.5 + 0.27 * math.cos(a), 0.5 + 0.27 * math.sin(a)),
+                   QPointF(0.5 + 0.38 * math.cos(a), 0.5 + 0.38 * math.sin(a)))
+
+
+def _ico_chip(p: QPainter) -> None:
+    p.drawRoundedRect(QRectF(0.27, 0.27, 0.46, 0.46), 0.06, 0.06)
+    p.drawRect(QRectF(0.40, 0.40, 0.20, 0.20))
+    for t in (0.38, 0.5, 0.62):
+        _ico_lines(p, (t, 0.12, t, 0.27), (t, 0.73, t, 0.88),
+                   (0.12, t, 0.27, t), (0.73, t, 0.88, t))
+
+
+def _ico_database(p: QPainter) -> None:
+    p.drawEllipse(QRectF(0.22, 0.14, 0.56, 0.18))
+    p.drawArc(QRectF(0.22, 0.38, 0.56, 0.18), 180 * 16, 180 * 16)
+    p.drawArc(QRectF(0.22, 0.64, 0.56, 0.18), 180 * 16, 180 * 16)
+    _ico_lines(p, (0.22, 0.23, 0.22, 0.73), (0.78, 0.23, 0.78, 0.73))
+
+
+def _ico_robot(p: QPainter) -> None:
+    p.drawRoundedRect(QRectF(0.20, 0.32, 0.60, 0.46), 0.10, 0.10)
+    p.drawEllipse(QPointF(0.38, 0.54), 0.05, 0.05)
+    p.drawEllipse(QPointF(0.62, 0.54), 0.05, 0.05)
+    _ico_lines(p, (0.5, 0.32, 0.5, 0.18), (0.12, 0.50, 0.12, 0.62), (0.88, 0.50, 0.88, 0.62))
+    p.drawEllipse(QPointF(0.5, 0.15), 0.035, 0.035)
+
+
+_ICONS = {
+    "mic":      lambda p: _ico_mic(p),
+    "mic_off":  lambda p: _ico_mic(p, off=True),
+    "plus":     lambda p: _ico_lines(p, (0.5, 0.22, 0.5, 0.78), (0.22, 0.5, 0.78, 0.5)),
+    "send":     lambda p: _ico_lines(p, (0.22, 0.5, 0.78, 0.5), (0.56, 0.28, 0.78, 0.5),
+                                     (0.56, 0.72, 0.78, 0.5)),
+    "grid":     lambda p: [p.drawRoundedRect(QRectF(x, y, 0.28, 0.28), 0.05, 0.05)
+                           for x in (0.17, 0.55) for y in (0.17, 0.55)],
+    "chip":     _ico_chip,
+    "folder":   lambda p: p.drawPolygon(QPointF(0.14, 0.26), QPointF(0.40, 0.26),
+                                        QPointF(0.47, 0.34), QPointF(0.86, 0.34),
+                                        QPointF(0.86, 0.78), QPointF(0.14, 0.78)),
+    "headset":  lambda p: (p.drawArc(QRectF(0.20, 0.16, 0.60, 0.62), 0, 180 * 16),
+                           p.drawRoundedRect(QRectF(0.16, 0.50, 0.14, 0.28), 0.05, 0.05),
+                           p.drawRoundedRect(QRectF(0.70, 0.50, 0.14, 0.28), 0.05, 0.05)),
+    "database": _ico_database,
+    "blocks":   lambda p: (p.drawRoundedRect(QRectF(0.16, 0.16, 0.30, 0.30), 0.05, 0.05),
+                           p.drawRoundedRect(QRectF(0.16, 0.54, 0.30, 0.30), 0.05, 0.05),
+                           p.drawRoundedRect(QRectF(0.54, 0.54, 0.30, 0.30), 0.05, 0.05),
+                           _ico_lines(p, (0.69, 0.16, 0.69, 0.46), (0.54, 0.31, 0.84, 0.31))),
+    "speaker":  lambda p: (p.drawPolygon(QPointF(0.16, 0.40), QPointF(0.30, 0.40),
+                                         QPointF(0.48, 0.24), QPointF(0.48, 0.76),
+                                         QPointF(0.30, 0.60), QPointF(0.16, 0.60)),
+                           p.drawArc(QRectF(0.44, 0.34, 0.20, 0.32), -60 * 16, 120 * 16),
+                           p.drawArc(QRectF(0.44, 0.20, 0.38, 0.60), -60 * 16, 120 * 16)),
+    "sliders":  lambda p: (_ico_lines(p, (0.16, 0.28, 0.84, 0.28), (0.16, 0.50, 0.84, 0.50),
+                                      (0.16, 0.72, 0.84, 0.72)),
+                           p.drawEllipse(QPointF(0.36, 0.28), 0.06, 0.06),
+                           p.drawEllipse(QPointF(0.64, 0.50), 0.06, 0.06),
+                           p.drawEllipse(QPointF(0.44, 0.72), 0.06, 0.06)),
+    "phone":    lambda p: (p.drawRoundedRect(QRectF(0.30, 0.12, 0.40, 0.76), 0.08, 0.08),
+                           _ico_lines(p, (0.44, 0.78, 0.56, 0.78))),
+    "gear":     _ico_gear,
+    "expand":   lambda p: _ico_lines(p, (0.16, 0.36, 0.16, 0.16), (0.16, 0.16, 0.36, 0.16),
+                                     (0.64, 0.16, 0.84, 0.16), (0.84, 0.16, 0.84, 0.36),
+                                     (0.84, 0.64, 0.84, 0.84), (0.84, 0.84, 0.64, 0.84),
+                                     (0.36, 0.84, 0.16, 0.84), (0.16, 0.84, 0.16, 0.64)),
+    "wave":     lambda p: _ico_lines(p, (0.18, 0.42, 0.18, 0.58), (0.34, 0.28, 0.34, 0.72),
+                                     (0.50, 0.16, 0.50, 0.84), (0.66, 0.30, 0.66, 0.70),
+                                     (0.82, 0.42, 0.82, 0.58)),
+    "bell":     lambda p: (p.drawArc(QRectF(0.26, 0.16, 0.48, 0.52), 0, 180 * 16),
+                           _ico_lines(p, (0.26, 0.42, 0.26, 0.62), (0.74, 0.42, 0.74, 0.62),
+                                      (0.18, 0.70, 0.82, 0.70), (0.26, 0.62, 0.18, 0.70),
+                                      (0.74, 0.62, 0.82, 0.70)),
+                           p.drawArc(QRectF(0.42, 0.70, 0.16, 0.14), 180 * 16, 180 * 16)),
+    "tasks":    lambda p: (_ico_lines(p, (0.18, 0.30, 0.26, 0.38), (0.26, 0.38, 0.38, 0.22),
+                                      (0.48, 0.30, 0.84, 0.30), (0.48, 0.52, 0.84, 0.52),
+                                      (0.48, 0.74, 0.84, 0.74)),
+                           p.drawRect(QRectF(0.18, 0.46, 0.14, 0.12)),
+                           p.drawRect(QRectF(0.18, 0.68, 0.14, 0.12))),
+    "shield":   lambda p: (p.drawPolygon(QPointF(0.5, 0.12), QPointF(0.80, 0.24),
+                                         QPointF(0.76, 0.56), QPointF(0.5, 0.86),
+                                         QPointF(0.24, 0.56), QPointF(0.20, 0.24)),
+                           _ico_lines(p, (0.38, 0.50, 0.47, 0.60), (0.47, 0.60, 0.64, 0.40))),
+    "robot":    _ico_robot,
+    "clock":    lambda p: (p.drawEllipse(QPointF(0.5, 0.5), 0.34, 0.34),
+                           _ico_lines(p, (0.5, 0.5, 0.5, 0.30), (0.5, 0.5, 0.64, 0.58))),
+    "wifi":     lambda p: (p.drawArc(QRectF(0.12, 0.24, 0.76, 0.76), 45 * 16, 90 * 16),
+                           p.drawArc(QRectF(0.26, 0.40, 0.48, 0.48), 45 * 16, 90 * 16),
+                           p.drawEllipse(QPointF(0.5, 0.74), 0.04, 0.04)),
+    "monitor":  lambda p: (p.drawRoundedRect(QRectF(0.14, 0.20, 0.72, 0.46), 0.05, 0.05),
+                           _ico_lines(p, (0.5, 0.66, 0.5, 0.80), (0.34, 0.80, 0.66, 0.80))),
+    "chat":     lambda p: (p.drawRoundedRect(QRectF(0.14, 0.20, 0.72, 0.48), 0.10, 0.10),
+                           _ico_lines(p, (0.30, 0.68, 0.26, 0.84), (0.26, 0.84, 0.46, 0.68))),
+    "doc":      lambda p: (p.drawPolygon(QPointF(0.24, 0.12), QPointF(0.60, 0.12),
+                                         QPointF(0.76, 0.28), QPointF(0.76, 0.88),
+                                         QPointF(0.24, 0.88)),
+                           _ico_lines(p, (0.34, 0.46, 0.66, 0.46), (0.34, 0.60, 0.66, 0.60),
+                                      (0.34, 0.74, 0.54, 0.74))),
+    "compress": lambda p: _ico_lines(p, (0.16, 0.16, 0.40, 0.40), (0.40, 0.40, 0.40, 0.24),
+                                     (0.40, 0.40, 0.24, 0.40), (0.84, 0.84, 0.60, 0.60),
+                                     (0.60, 0.60, 0.60, 0.76), (0.60, 0.60, 0.76, 0.60)),
+    "play":     lambda p: p.drawPolygon(QPointF(0.32, 0.20), QPointF(0.78, 0.5),
+                                        QPointF(0.32, 0.80)),
+    "spark":    lambda p: p.drawPolygon(QPointF(0.5, 0.12), QPointF(0.58, 0.42),
+                                        QPointF(0.88, 0.5), QPointF(0.58, 0.58),
+                                        QPointF(0.5, 0.88), QPointF(0.42, 0.58),
+                                        QPointF(0.12, 0.5), QPointF(0.42, 0.42)),
+    "user":     lambda p: (p.drawEllipse(QPointF(0.5, 0.36), 0.16, 0.16),
+                           p.drawArc(QRectF(0.20, 0.58, 0.60, 0.56), 0, 180 * 16)),
+    # The mark beside the name: the core, a globe in a ring of light.
+    "core":     lambda p: (p.drawEllipse(QPointF(0.5, 0.5), 0.44, 0.44),
+                           p.drawEllipse(QPointF(0.5, 0.5), 0.28, 0.28),
+                           p.drawEllipse(QRectF(0.22, 0.42, 0.56, 0.16)),
+                           p.drawEllipse(QRectF(0.42, 0.22, 0.16, 0.56)),
+                           p.drawEllipse(QPointF(0.5, 0.5), 0.05, 0.05)),
+}
+
+
+def _icon_pixmap(kind: str, colour: str, size: int = 18) -> QPixmap:
+    """The icon `kind` (a key of _ICONS) as a pixmap, for labels."""
     dpr = 2.0
     pm = QPixmap(int(size * dpr), int(size * dpr))
     pm.setDevicePixelRatio(dpr)
     pm.fill(Qt.GlobalColor.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    pen = QPen(QColor(colour), 1.4)
+    p.scale(size, size)
+    pen = QPen(QColor(colour), 1.4 / size)
     pen.setCapStyle(Qt.PenCapStyle.RoundCap)
     pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
     p.setPen(pen)
-    s = float(size)
-    if kind in ("mic", "mic_off"):
-        p.drawRoundedRect(QRectF(s * 0.38, s * 0.12, s * 0.24, s * 0.44), s * 0.12, s * 0.12)
-        p.drawArc(QRectF(s * 0.26, s * 0.30, s * 0.48, s * 0.40), 180 * 16, 180 * 16)
-        p.drawLine(QPointF(s * 0.5, s * 0.70), QPointF(s * 0.5, s * 0.84))
-        p.drawLine(QPointF(s * 0.38, s * 0.84), QPointF(s * 0.62, s * 0.84))
-        if kind == "mic_off":
-            p.drawLine(QPointF(s * 0.22, s * 0.14), QPointF(s * 0.78, s * 0.88))
-    elif kind == "plus":
-        p.drawLine(QPointF(s * 0.5, s * 0.22), QPointF(s * 0.5, s * 0.78))
-        p.drawLine(QPointF(s * 0.22, s * 0.5), QPointF(s * 0.78, s * 0.5))
-    elif kind == "send":
-        p.drawLine(QPointF(s * 0.22, s * 0.5), QPointF(s * 0.78, s * 0.5))
-        p.drawLine(QPointF(s * 0.56, s * 0.28), QPointF(s * 0.78, s * 0.5))
-        p.drawLine(QPointF(s * 0.56, s * 0.72), QPointF(s * 0.78, s * 0.5))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    draw = _ICONS.get(kind)
+    if draw is not None:
+        draw(p)
     p.end()
-    return QIcon(pm)
+    return pm
+
+
+def _line_icon(kind: str, colour: str, size: int = 18) -> QIcon:
+    """The icon `kind` (a key of _ICONS) as a QIcon, for buttons."""
+    return QIcon(_icon_pixmap(kind, colour, size))
 
 
 def apply_app_theme() -> None:
@@ -600,24 +740,23 @@ class _SysMetrics:
 _metrics = _SysMetrics()
 
 class HudCanvas(QWidget):
-    """The centre of the window: the assistant, drawn as a watch dial.
+    """The centre of the window: the assistant, drawn as a holographic core.
 
-    Midnight lacquer in a gold bezel, set on the ivory page: the one rich,
-    living object in an otherwise quiet window. Nothing on it moves for its
-    own sake. The light crossing the dial and the bead on its track turn at a
-    rate the state sets (faster while a task runs), the ring in the middle is
-    the real audio level (the user's while listening, the assistant's own
-    while it speaks), and the line under the name says what it is doing."""
+    A wireframe globe turning over a projector ring, with satellites on two
+    orbits and the name inside. Nothing on it moves for its own sake: the
+    globe and the satellites turn at a rate the state sets (faster while a
+    task runs), the ring round the globe is the real audio level (the user's
+    while listening, the assistant's own while it speaks), and the line under
+    the ring says what it is doing."""
 
-    # The page's state colours are too dark to read on the lacquer, so the
-    # dial has lighter versions of them.
-    _ON_DIAL = {"listen": "#a9cdb1", "speak": "#e8b88c", "work": "#ecca7c",
-                "muted": "#df968b", "idle": C.GOLD_HI}
+    # Tilt of the globe's axis towards the viewer, in degrees: enough to read
+    # it as a sphere seen from slightly above.
+    _TILT = 18.0
 
     def __init__(self, assistant_name: str = "J.A.R.V.I.S", parent=None):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
-        self.setMinimumSize(300, 300)
+        self.setMinimumSize(260, 220)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
         self.muted    = False
@@ -635,18 +774,20 @@ class HudCanvas(QWidget):
         self._blink      = True
         self._blink_tick = 0
 
-        # Everything on the dial that never moves (page, shadow, bezel,
-        # lacquer, indices, engraving) is drawn once per size into a pixmap,
-        # so a frame is one blit plus the few moving parts.
+        # Everything that never moves (the glow, the stars, the projector
+        # ring, the orbits, the latitudes, the name) is drawn once per size
+        # and accent into a pixmap, so a frame is one blit plus the few moving
+        # parts.
         self._static: QPixmap | None = None
+        self._names: QPixmap | None = None
         self._static_key = None
-        self._rays: list[QLineF] = []
         # Angles in degrees, integrated in _step() so a change of state
-        # changes the speed without a jump. The bead starts on the seconds.
+        # changes the speed without a jump: the globe's turn (_sweep) and
+        # the satellites' (_orbit).
         self._sweep  = 0.0
         self._orbit  = time.localtime().tm_sec * 6.0
-        self._rate_s = 8.0
-        self._rate_o = 6.0
+        self._rate_s = 10.0
+        self._rate_o = 14.0
         # Repaint throttle counter (idle frames drop to ~20 Hz — see _step()).
         self._paint_tick = 0
 
@@ -712,15 +853,14 @@ class HudCanvas(QWidget):
         return self.busy or self.state == "CONNECTING"
 
     def _rates(self) -> tuple[float, float]:
-        """Degrees per second for the light on the dial and for the bead.
-        At rest the bead goes round at the pace of a seconds hand."""
+        """Degrees per second for the globe's turn and for the satellites."""
         if self.muted:
-            return 3.0, 2.0
+            return 3.0, 4.0
         if self._working():
-            return 40.0, 150.0
+            return 45.0, 110.0
         if self.speaking:
-            return 16.0, 30.0
-        return 8.0, 6.0
+            return 20.0, 34.0
+        return 10.0, 14.0
 
     def _step(self):
         self._tick += 1
@@ -770,8 +910,8 @@ class HudCanvas(QWidget):
 
         # Repaint throttling — advancing the animation state is cheap at 60 Hz,
         # the paint is not. Active (speaking, audio, working) paints at ~30 Hz;
-        # idle drops to ~12 Hz, which the dial's slow light and seconds-pace
-        # bead do not need more than, so a quiet HUD stops pinning a CPU core.
+        # idle drops to ~12 Hz, which the globe's slow turn does not need more
+        # than, so a quiet HUD stops pinning a CPU core.
         self._paint_tick = (self._paint_tick + 1) % 30
         active = self.speaking or amp > 0.02 or self._working()
         if _blinked or (self._paint_tick % 2 == 0 if active
@@ -792,245 +932,270 @@ class HudCanvas(QWidget):
         except Exception:
             return True      # never let a visibility check stop the HUD drawing
 
-    # ── the dial ─────────────────────────────────────────────────────────────
-    # Software QPainter, no GPU. The static layer is drawn once per size; a
-    # frame adds the light, the bead, the voice ring and the name.
+    # ── the core ─────────────────────────────────────────────────────────────
+    # Software QPainter, no GPU. The static layer is drawn once per size and
+    # accent; a frame adds the meridians, the satellites, the voice ring and
+    # the status line.
+
+    # The satellites' orbits: width and height (in globe radii), tilt in
+    # degrees, speed relative to _orbit, and where the first satellite starts.
+    _ORBITS = ((1.52, 0.30, -9.0, 1.0, 0.0), (1.30, 0.44, 15.0, -0.7, 140.0))
 
     @staticmethod
     def _geometry(W: float, H: float) -> tuple[float, float, float]:
-        """Centre and radius of the dial: as large as the canvas allows while
-        leaving room for the engraving and the shadow around it."""
-        return W / 2.0, H / 2.0, max(40.0, min(W, H) / 2.0 / 1.2)
+        """Centre and radius of the globe: as large as the canvas allows while
+        leaving room for the orbits on the sides and, below, the projector
+        ring and the status line."""
+        r = max(24.0, min(W / 3.4, H / 2.95))
+        return W / 2.0, H * 0.43, r
+
+    def _point(self, cx: float, cy: float, r: float, x: float, y: float,
+               z: float) -> tuple[float, float, float]:
+        """A point of the unit globe (y up, z towards the viewer) on screen,
+        after the tilt: (screen x, screen y, depth — positive faces us)."""
+        t = math.radians(self._TILT)
+        yt = y * math.cos(t) - z * math.sin(t)
+        zt = y * math.sin(t) + z * math.cos(t)
+        return cx + x * r, cy - yt * r, zt
 
     @staticmethod
-    def _ring(cx: float, cy: float, r_out: float, r_in: float) -> QPainterPath:
-        path = QPainterPath()
-        path.addEllipse(QPointF(cx, cy), r_out, r_out)
-        path.addEllipse(QPointF(cx, cy), r_in, r_in)     # odd-even: a ring
-        return path
+    def _wire(pts: list[tuple[float, float, float]]) -> tuple[QPainterPath, QPainterPath]:
+        """A closed loop of projected points, split into the part that faces
+        the viewer and the part behind the globe."""
+        front, back = QPainterPath(), QPainterPath()
+        last = None
+        x0, y0, d0 = pts[-1]
+        for x, y, d in pts:
+            side = front if d0 + d >= 0 else back
+            if side is not last:
+                side.moveTo(x0, y0)
+                last = side
+            side.lineTo(x, y)
+            x0, y0, d0 = x, y, d
+        return front, back
 
     def _static_layer(self, W: int, H: int) -> QPixmap:
         dpr = self.devicePixelRatioF()
         pm = QPixmap(max(1, int(W * dpr)), max(1, int(H * dpr)))
         pm.setDevicePixelRatio(dpr)
-        pm.fill(qcol(C.BG))
+        pm.fill(qcol(C.PANEL))
         p = QPainter(pm)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         cx, cy, r = self._geometry(W, H)
-        rd = r * 0.955                                    # the lacquer's edge
 
-        # The page: a soft light falling behind the dial.
-        g = QRadialGradient(cx, cy, max(W, H) * 0.62)
-        g.setColorAt(0.0, qcol(C.GLOW, C.GLOW_A))
-        g.setColorAt(1.0, qcol(C.GLOW, 0))
+        # The light the core gives off, and a few stars in it.
+        g = QRadialGradient(cx, cy, r * 2.4)
+        g.setColorAt(0.0, qcol(C.PRI, C.GLOW_A))
+        g.setColorAt(1.0, qcol(C.PRI, 0))
         p.fillRect(QRectF(0, 0, W, H), QBrush(g))
-
-        self._paint_engraving(p, cx, cy, r)
-
-        # The shadow the dial casts on the page.
+        rnd = random.Random(int(W) * 7919 + int(H))
         p.setPen(Qt.PenStyle.NoPen)
-        sh = QRadialGradient(cx, cy + r * 0.05, r * 1.13)
-        sh.setColorAt(0.80, qcol(C.SHADOW, C.SHADOW_A))
-        sh.setColorAt(0.90, qcol(C.SHADOW, C.SHADOW_A // 3))
-        sh.setColorAt(1.00, qcol(C.SHADOW, 0))
-        p.setBrush(QBrush(sh))
-        p.drawEllipse(QPointF(cx, cy + r * 0.05), r * 1.13, r * 1.13)
+        for _ in range(90):
+            sx, sy = rnd.uniform(0, W), rnd.uniform(0, H)
+            p.setBrush(qcol(C.PRI, rnd.randint(25, 110)))
+            p.drawEllipse(QPointF(sx, sy), rnd.uniform(0.5, 1.4), rnd.uniform(0.5, 1.4))
 
-        # The bezel: polished gold, lit from the top left.
-        cg = QConicalGradient(cx, cy, 135)
-        for at, col in ((0.00, C.GOLD_HI), (0.16, C.GOLD), (0.40, C.GOLD_LO),
-                        (0.50, C.GOLD), (0.66, C.GOLD_HI), (0.84, C.GOLD),
-                        (1.00, C.GOLD_HI)):
-            cg.setColorAt(at, QColor(col))
-        p.setBrush(QBrush(cg))
-        p.drawPath(self._ring(cx, cy, r, rd))
+        self._paint_projector(p, cx, cy, r)
 
-        # The lacquer, lit off-centre so it reads as a curved surface.
-        lg = QRadialGradient(QPointF(cx, cy), rd, QPointF(cx - rd * 0.3, cy - rd * 0.35))
-        lg.setColorAt(0.0, QColor(C.LACQUER_IN))
-        lg.setColorAt(1.0, QColor(C.LACQUER_OUT))
-        p.setBrush(QBrush(lg))
-        p.drawEllipse(QPointF(cx, cy), rd, rd)
+        # The orbits: all of each, faint, under the globe...
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(qcol(C.GOLD_LO), 1))
+        for rx, ry, tilt, _speed, _start in self._ORBITS:
+            p.save()
+            p.translate(cx, cy)
+            p.rotate(tilt)
+            p.setPen(QPen(qcol(C.PRI, 45), 1))
+            p.drawEllipse(QPointF(0, 0), rx * r, ry * r)
+            p.restore()
+
+        # ...the globe, lit off-centre so it reads as a sphere...
+        body = QRadialGradient(QPointF(cx, cy), r, QPointF(cx - r * 0.3, cy - r * 0.35))
+        body.setColorAt(0.0, qcol(C.PRI, 14))
+        body.setColorAt(0.75, qcol(C.PRI, 26))
+        body.setColorAt(1.0, qcol(C.PRI, 70))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(body))
         p.drawEllipse(QPointF(cx, cy), r, r)
-        p.setPen(QPen(qcol("#000000", 140), 1.2))
-        p.drawEllipse(QPointF(cx, cy), rd, rd)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(qcol(C.PRI, 40), max(3.0, r * 0.05)))
+        p.drawEllipse(QPointF(cx, cy), r * 1.02, r * 1.02)
+        p.setPen(QPen(qcol(C.PRI, 190), 1.4))
+        p.drawEllipse(QPointF(cx, cy), r, r)
 
-        # Sunray finish: fine lines from the centre for the light to pick out.
-        self._rays = []
-        for i in range(180):
-            a = math.radians(i * 2.0)
-            ca, sa = math.cos(a), math.sin(a)
-            self._rays.append(QLineF(cx + ca * r * 0.10, cy + sa * r * 0.10,
-                                     cx + ca * r * 0.80, cy + sa * r * 0.80))
-        p.setPen(QPen(qcol(C.GOLD, 14), 1))
-        p.drawLines(self._rays)
+        # ...its latitudes, which the turn leaves where they are...
+        for lat in range(-60, 61, 20):
+            a = math.radians(lat)
+            pts = [self._point(cx, cy, r, math.cos(a) * math.sin(b), math.sin(a),
+                               math.cos(a) * math.cos(b))
+                   for b in (i * math.pi / 24 for i in range(48))]
+            front, back = self._wire(pts)
+            p.setPen(QPen(qcol(C.PRI, 30), 1))
+            p.drawPath(back)
+            p.setPen(QPen(qcol(C.PRI, 95 if lat else 150), 1))
+            p.drawPath(front)
 
-        # Minute track, then applied hour indices, doubled at twelve.
-        minors = []
-        for i in range(60):
-            if i % 5:
-                a = math.radians(i * 6.0 - 90.0)
-                ca, sa = math.cos(a), math.sin(a)
-                minors.append(QLineF(cx + ca * r * 0.895, cy + sa * r * 0.895,
-                                     cx + ca * r * 0.925, cy + sa * r * 0.925))
-        p.setPen(QPen(qcol(C.GOLD, 150), max(1.0, r * 0.004)))
-        p.drawLines(minors)
-        for i in range(12):
-            a = math.radians(i * 30.0 - 90.0)
-            ca, sa = math.cos(a), math.sin(a)
-            wid = r * (0.017 if i % 3 == 0 else 0.011)
-            r0 = r * (0.80 if i % 3 == 0 else 0.84)
-            offsets = (-0.85, 0.85) if i == 0 else (0.0,)
-            for off in offsets:
-                dx, dy = -sa * wid * off, ca * wid * off
-                line = QLineF(cx + ca * r0 + dx, cy + sa * r0 + dy,
-                              cx + ca * r * 0.925 + dx, cy + sa * r * 0.925 + dy)
-                pen = QPen(QColor(C.GOLD), wid)
-                pen.setCapStyle(Qt.PenCapStyle.FlatCap)
-                p.setPen(pen)
-                p.drawLine(line)
-                p.setPen(QPen(qcol(C.GOLD_HI, 200), max(0.6, wid * 0.25)))
-                p.drawLine(line)                          # the polished edge
-
-        # The bead's track.
-        p.setPen(QPen(qcol(C.GOLD, 55), 1))
-        p.drawEllipse(QPointF(cx, cy), r * 0.74, r * 0.74)
+        # ...and the front half of each orbit, over it.
+        for rx, ry, tilt, _speed, _start in self._ORBITS:
+            p.save()
+            p.translate(cx, cy)
+            p.rotate(tilt)
+            p.setPen(QPen(qcol(C.PRI, 110), 1))
+            p.drawArc(QRectF(-rx * r, -ry * r, 2 * rx * r, 2 * ry * r), 180 * 16, 180 * 16)
+            p.restore()
         p.end()
         return pm
 
-    def _paint_engraving(self, p: QPainter, cx: float, cy: float, r: float) -> None:
-        """The name and the release engraved round the dial, like the rim of a
-        medal. Spaced so the words close the circle exactly."""
+    def _name_layer(self, W: int, H: int) -> QPixmap:
+        """The name and its titles on a clear pixmap, laid over the turning
+        meridians so the lines never cross the letters."""
+        dpr = self.devicePixelRatioF()
+        pm = QPixmap(max(1, int(W * dpr)), max(1, int(H * dpr)))
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self._paint_name(p, *self._geometry(W, H))
+        p.end()
+        return pm
+
+    def _paint_projector(self, p: QPainter, cx: float, cy: float, r: float) -> None:
+        """The ring the globe floats over, and the light rising from it."""
+        py = cy + r * 1.22
+        beam = QLinearGradient(0, py, 0, cy)
+        beam.setColorAt(0.0, qcol(C.PRI, 34))
+        beam.setColorAt(1.0, qcol(C.PRI, 0))
+        cone = QPainterPath()
+        cone.moveTo(cx - r * 0.95, py)
+        cone.lineTo(cx - r * 0.55, cy)
+        cone.lineTo(cx + r * 0.55, cy)
+        cone.lineTo(cx + r * 0.95, py)
+        cone.closeSubpath()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(beam))
+        p.drawPath(cone)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for k, alpha in ((1.0, 150), (0.82, 90), (0.62, 60), (0.40, 40)):
+            p.setPen(QPen(qcol(C.PRI, alpha), 1.2 if k == 1.0 else 1))
+            p.drawEllipse(QPointF(cx, py), r * k, r * k * 0.2)
+        # The graduation round the outer ring.
+        ticks = []
+        for i in range(72):
+            a = math.radians(i * 5.0)
+            ca, sa = math.cos(a), math.sin(a)
+            ticks.append(QLineF(cx + ca * r * 1.06, py + sa * r * 1.06 * 0.2,
+                                cx + ca * r * 1.14, py + sa * r * 1.14 * 0.2))
+        p.setPen(QPen(qcol(C.PRI, 80), 1))
+        p.drawLines(ticks)
+
+    def _paint_name(self, p: QPainter, cx: float, cy: float, r: float) -> None:
+        """The name inside the globe, lit from within, then what it is and
+        the release. Sized from the string rather than from the radius alone:
+        "J.A.R.V.I.S" and a name someone renamed to "MAX" are very different
+        widths."""
         name = (self._assistant_name or "").upper()
-        unit = "   ·   ".join(s for s in (name, "PERSONAL ASSISTANT", APP_VERSION) if s)
-        unit += "   ·   "
-        f = _font(7)
-        f.setPixelSize(max(8, int(r * 0.038)))
-        fm = QFontMetricsF(f)
-        R = r * 1.11
-        circ = 2.0 * math.pi * R
-        track = r * 0.012
-        w_unit = sum(fm.horizontalAdvance(ch) + track for ch in unit)
-        text = unit * max(1, int(circ // max(1.0, w_unit)))
-        extra = (circ - sum(fm.horizontalAdvance(ch) for ch in text)) / len(text)
+        size = max(12.0, min(r * 0.30, r * 1.5 / max(1, len(name)) * 1.25))
+        if name:
+            f = _display(10, QFont.Weight.Bold)
+            f.setPixelSize(int(size))
+            f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, size * 0.24)
+            path = QPainterPath()
+            path.addText(QPointF(0, 0), f, name)
+            box = path.boundingRect()
+            path.translate(cx - box.center().x(), cy - size * 0.12 - box.center().y())
+            for width, alpha in ((size * 0.22, 22), (size * 0.10, 45)):
+                pen = QPen(qcol(C.PRI, alpha), width)
+                pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                p.strokePath(path, pen)
+            p.fillPath(path, QBrush(qcol(C.WHITE)))
+        y = cy + size * 0.55
+        f = _display(8, QFont.Weight.Bold)
+        f.setPixelSize(max(10, int(r * 0.10)))
+        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, max(2.0, r * 0.04))
         p.setFont(f)
-        p.setPen(qcol(C.TEXT_DIM, 200))
-        ang = -90.0
-        for ch in text:
-            w = fm.horizontalAdvance(ch)
-            step = (w + extra) / circ * 360.0
-            p.save()
-            p.translate(cx, cy)
-            p.rotate(ang + step / 2.0 + 90.0)
-            p.drawText(QPointF(-w / 2.0, -R), ch)
-            p.restore()
-            ang += step
-        p.setPen(QPen(qcol(C.BORDER_B), 1))
-        p.drawEllipse(QPointF(cx, cy), r * 1.055, r * 1.055)
+        p.setPen(qcol(C.PRI))
+        p.drawText(QRectF(cx - r, y, 2 * r, r * 0.14), Qt.AlignmentFlag.AlignCenter, "AI CORE")
+        f = _display(7, QFont.Weight.DemiBold)
+        f.setPixelSize(max(9, int(r * 0.072)))
+        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, max(1.0, r * 0.015))
+        p.setFont(f)
+        p.setPen(qcol(C.TEXT_MED))
+        p.drawText(QRectF(cx - r, y + r * 0.15, 2 * r, r * 0.12),
+                   Qt.AlignmentFlag.AlignCenter, APP_VERSION)
 
     def _status(self) -> tuple[str, str]:
-        """What the assistant is doing, and its colour on the dial."""
+        """What the assistant is doing, and its colour."""
         if self.muted:
-            return "MUTED", self._ON_DIAL["muted"]
+            return "MUTED", C.MUTED_C
         if self.speaking:
-            return "SPEAKING", self._ON_DIAL["speak"]
+            return "SPEAKING", C.PRI
         if self.busy:
             # Only while a tool is actually running — the task bar below says
             # which one.
-            return "WORKING", self._ON_DIAL["work"]
+            return "WORKING", C.ACC2
         if self.state == "CONNECTING":
-            return "CONNECTING", self._ON_DIAL["work"]
+            return "CONNECTING", C.ACC2
         if self.state == "LISTENING":
-            return "LISTENING", self._ON_DIAL["listen"]
-        return self.state, self._ON_DIAL["idle"]
+            return "LISTENING", C.GREEN
+        return self.state, C.TEXT_MED
 
-    def _paint_light(self, p: QPainter, cx: float, cy: float, r: float) -> None:
-        """The light crossing the sunray dial and glinting on the bezel: two
-        opposite bright sectors, as a real sunray finish catches a lamp.
-
-        Only the lit sectors are drawn, and the lit rays are grouped into a few
-        brightness steps drawn as plain strokes: a gradient pen over all 180
-        rays plus a gradient over the whole dial cost twice the old HUD's
-        entire frame."""
+    def _paint_meridians(self, p: QPainter, cx: float, cy: float, r: float) -> None:
+        """The globe's meridians, turned by _sweep: six great circles through
+        the poles, the halves behind the globe fainter than those in front."""
         dim = 0.5 if self.muted else 1.0
-        if not self._rays:
-            return
-        step = 360.0 / len(self._rays)
-        half = 32.0                       # degrees either side of a peak
-        levels = 5
-        buckets: list[list[QLineF]] = [[] for _ in range(levels)]
-        for peak in (self._sweep, self._sweep + 180.0):
-            first = int(math.floor((peak - half) / step))
-            for i in range(first, first + int(2 * half / step) + 2):
-                d = abs((i * step - peak + 180.0) % 360.0 - 180.0)
-                w = 1.0 - d / half
-                if w > 0:
-                    b = min(levels - 1, int(w * w * levels))
-                    buckets[b].append(self._rays[i % len(self._rays)])
-        for b, lines in enumerate(buckets):
-            if lines:
-                p.setPen(QPen(qcol(C.GOLD_HI, int(150 * dim * (b + 0.6) / levels)), 1))
-                p.drawLines(lines)
-
-        def glint(alpha: int, width: float) -> QConicalGradient:
-            g = QConicalGradient(cx, cy, -self._sweep)
-            on, off = qcol(C.GOLD_HI, int(alpha * dim)), qcol(C.GOLD_HI, 0)
-            for base in (0.0, 0.5):
-                g.setColorAt(base, on)
-                g.setColorAt(base + width, off)
-                g.setColorAt(base + 0.5 - width, off)
-            g.setColorAt(1.0, on)
-            return g
-
-        # Qt counts angles anticlockwise from three o'clock; the light moves
-        # clockwise on screen, hence the minus signs.
-        rd = r * 0.955
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(glint(26, 0.12)))
-        span = 0.12 * 360.0
-        for peak in (self._sweep, self._sweep + 180.0):
-            p.drawPie(QRectF(cx - rd, cy - rd, 2 * rd, 2 * rd),
-                      int((-peak - span) * 16), int(2 * span * 16))
+        fronts, backs = QPainterPath(), QPainterPath()
+        for k in range(6):
+            lon = math.radians(self._sweep + k * 30.0)
+            sl, cl = math.sin(lon), math.cos(lon)
+            pts = [self._point(cx, cy, r, math.cos(t) * sl, math.sin(t), math.cos(t) * cl)
+                   for t in (i * math.pi / 24 for i in range(48))]
+            front, back = self._wire(pts)
+            fronts.addPath(front)
+            backs.addPath(back)
         p.setBrush(Qt.BrushStyle.NoBrush)
-        rb = (r + rd) / 2.0
-        pen = QPen(QBrush(glint(170, 0.05)), r - rd)
-        pen.setCapStyle(Qt.PenCapStyle.FlatCap)
-        p.setPen(pen)
-        span = 0.05 * 360.0
-        for peak in (self._sweep, self._sweep + 180.0):
-            p.drawArc(QRectF(cx - rb, cy - rb, 2 * rb, 2 * rb),
-                      int((-peak - span) * 16), int(2 * span * 16))
+        p.setPen(QPen(qcol(C.PRI, int(32 * dim)), 1))
+        p.drawPath(backs)
+        p.setPen(QPen(qcol(C.PRI, int(120 * dim)), 1))
+        p.drawPath(fronts)
 
-    def _paint_bead(self, p: QPainter, cx: float, cy: float, r: float,
-                    col: QColor) -> None:
-        """A bead going round its track, with a tail as long as it is fast."""
-        R = r * 0.74
-        a = math.radians(self._orbit - 90.0)
-        bx, by = cx + R * math.cos(a), cy + R * math.sin(a)
-        # Qt counts angles anticlockwise; the bead goes clockwise, so its tail
-        # lies anticlockwise of it.
-        qa = -(self._orbit - 90.0)
-        tail = max(10.0, min(150.0, self._rate_o * 0.8))
-        g = QConicalGradient(cx, cy, qa)
-        g.setColorAt(0.0, QColor(col))
-        c0 = QColor(col); c0.setAlpha(0)
-        g.setColorAt(tail / 360.0, c0)
-        g.setColorAt(1.0, c0)
-        pen = QPen(QBrush(g), max(1.2, r * 0.007))
-        pen.setCapStyle(Qt.PenCapStyle.FlatCap)
-        p.setPen(pen)
-        p.drawArc(QRectF(cx - R, cy - R, 2 * R, 2 * R), int(qa * 16), int(tail * 16))
-        halo = QRadialGradient(bx, by, r * 0.055)
-        c1 = QColor(col); c1.setAlpha(110)
-        halo.setColorAt(0.0, c1)
-        halo.setColorAt(1.0, c0)
+    def _paint_heart(self, p: QPainter, cx: float, cy: float, r: float,
+                     col: QColor) -> None:
+        """A light at the heart of the globe that swells with the voice."""
+        k = min(1.0, self._amp_disp * 1.4)
+        pulse = 0.5 + 0.5 * math.sin(self._core_phase * 1.6)
+        alpha = int(26 + 18 * pulse + 70 * k)
+        g = QRadialGradient(cx, cy, r * 0.85)
+        c = QColor(col)
+        c.setAlpha(alpha)
+        g.setColorAt(0.0, c)
+        c.setAlpha(0)
+        g.setColorAt(1.0, c)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(halo))
-        p.drawEllipse(QPointF(bx, by), r * 0.055, r * 0.055)
-        p.setBrush(QBrush(qcol(C.GOLD_HI)))
-        p.drawEllipse(QPointF(bx, by), r * 0.014, r * 0.014)
+        p.setBrush(QBrush(g))
+        p.drawEllipse(QPointF(cx, cy), r * 0.85, r * 0.85)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+
+    def _paint_satellites(self, p: QPainter, cx: float, cy: float, r: float,
+                          col: QColor) -> None:
+        """Two lights on each orbit; dimmed while they pass behind the globe."""
+        p.setPen(Qt.PenStyle.NoPen)
+        for rx, ry, tilt, speed, start in self._ORBITS:
+            ta = math.radians(tilt)
+            for extra in (0.0, 180.0):
+                th = math.radians(self._orbit * speed + start + extra)
+                ex, ey = rx * r * math.cos(th), ry * r * math.sin(th)
+                sx = cx + ex * math.cos(ta) - ey * math.sin(ta)
+                sy = cy + ex * math.sin(ta) + ey * math.cos(ta)
+                hidden = math.sin(th) < 0 and math.hypot(sx - cx, sy - cy) < r
+                a = 0.3 if hidden else 1.0
+                halo = QRadialGradient(sx, sy, r * 0.07)
+                c = QColor(col)
+                c.setAlpha(int(150 * a))
+                halo.setColorAt(0.0, c)
+                c.setAlpha(0)
+                halo.setColorAt(1.0, c)
+                p.setBrush(QBrush(halo))
+                p.drawEllipse(QPointF(sx, sy), r * 0.07, r * 0.07)
+                p.setBrush(QBrush(qcol(C.WHITE, int(235 * a))))
+                p.drawEllipse(QPointF(sx, sy), 2.0, 2.0)
         p.setBrush(Qt.BrushStyle.NoBrush)
 
     def _paint_voice(self, p: QPainter, cx: float, cy: float, r: float,
@@ -1040,7 +1205,7 @@ class HudCanvas(QWidget):
         live = (self.speaking or amp > 0.04) and not self.muted
         t = self._core_phase
         k = min(1.0, amp * 1.4) if live else 0.0
-        R0 = r * 0.56
+        R0 = r * 1.10
         if k > 0.02:
             glow = QRadialGradient(cx, cy, R0 * 1.3)
             c = QColor(col)
@@ -1064,48 +1229,34 @@ class HudCanvas(QWidget):
                     path.moveTo(x, y)
                 else:
                     path.lineTo(x, y)
+            # Quiet at rest so the globe reads first; bright with the sound.
             c = QColor(col)
-            c.setAlpha(int(alpha * (0.6 if self.muted else 1.0)))
+            c.setAlpha(int(alpha * (0.45 + 0.55 * k) * (0.6 if self.muted else 1.0)))
             p.setPen(QPen(c, width))
             p.drawPath(path)
 
-    def _paint_name(self, p: QPainter, cx: float, cy: float, r: float,
-                    label: str, col: QColor) -> None:
-        """The name, sized from the string rather than from the radius alone:
-        "J.A.R.V.I.S" and a name someone renamed to "MAX" are very different
-        widths. Under it, a hairline and what the assistant is doing."""
-        name = self._assistant_name or ""
-        size = max(10.0, min(r * 0.16, r * 0.95 / max(1, len(name)) * 1.55))
-        if name:
-            f = _serif(10, QFont.Weight.Medium)
-            f.setPixelSize(int(size))
-            f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, size * 0.16)
-            p.setFont(f)
-            p.setPen(qcol(C.GOLD_HI, 240))
-            p.drawText(QRectF(cx - r, cy - size * 0.95, 2 * r, size * 1.4),
-                       Qt.AlignmentFlag.AlignCenter, name)
-        y = cy + size * 0.62
-        p.setPen(QPen(qcol(C.GOLD, 150), 1))
-        p.drawLine(QLineF(cx - r * 0.07, y, cx + r * 0.07, y))
-
-        f = _font(7)
-        f.setPixelSize(max(8, int(r * 0.036)))
-        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, max(1.0, r * 0.009))
-        f.setWeight(QFont.Weight.Medium)
+    def _paint_status(self, p: QPainter, cx: float, cy: float, r: float,
+                      label: str, col: QColor) -> None:
+        """What the assistant is doing, under the projector ring: a pulsing
+        dot and the word, in the state's colour."""
+        f = _display(8, QFont.Weight.Bold)
+        f.setPixelSize(max(10, int(r * 0.075)))
+        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, max(1.5, r * 0.02))
         p.setFont(f)
         fm = QFontMetricsF(f)
         tw = fm.horizontalAdvance(label)
-        dot = r * 0.011
-        ty = y + r * 0.05 + fm.ascent()
-        x0 = cx - (tw + dot * 4) / 2.0
+        dot = max(2.5, r * 0.016)
+        ty = min(self.height() - 8.0, cy + r * 1.58)
+        x0 = cx - (tw + dot * 5) / 2.0
         pulse = 0.55 + 0.45 * math.sin(self._core_phase * 3.0)
-        c = QColor(col); c.setAlphaF(pulse)
+        c = QColor(col)
+        c.setAlphaF(pulse)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(c))
         p.drawEllipse(QPointF(x0 + dot, ty - fm.ascent() * 0.36), dot, dot)
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(QColor(col))
-        p.drawText(QPointF(x0 + dot * 4, ty), label)
+        p.drawText(QPointF(x0 + dot * 5, ty), label)
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -1114,21 +1265,24 @@ class HudCanvas(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         W, H = self.width(), self.height()
 
-        # The static layer, rebuilt only when the size or the name changes
-        # (the name is engraved round the dial).
-        key = (W, H, self.devicePixelRatioF(), self._assistant_name)
+        # The static layer, rebuilt only when the size, the name (written in
+        # the globe) or the colours (accent picker, theme) change.
+        key = (W, H, self.devicePixelRatioF(), self._assistant_name, C.PRI, C.PANEL)
         if self._static is None or self._static_key != key:
             self._static = self._static_layer(W, H)
+            self._names = self._name_layer(W, H)
             self._static_key = key
         p.drawPixmap(0, 0, self._static)
 
         cx, cy, r = self._geometry(W, H)
         label, hexcol = self._status()
         col = QColor(hexcol)
-        self._paint_light(p, cx, cy, r)
+        self._paint_heart(p, cx, cy, r, col)
+        self._paint_meridians(p, cx, cy, r)
+        p.drawPixmap(0, 0, self._names)
         self._paint_voice(p, cx, cy, r, col)
-        self._paint_bead(p, cx, cy, r, col)
-        self._paint_name(p, cx, cy, r, label, col)
+        self._paint_satellites(p, cx, cy, r, col)
+        self._paint_status(p, cx, cy, r, label, col)
         p.end()   # end deterministically so the backing store never flushes an active painter
 
 class TaskBar(QWidget):
@@ -1151,19 +1305,38 @@ class TaskBar(QWidget):
         self._phase = 0.0
         self._t = time.monotonic()
         self.on_busy_changed = None          # callable(bool), set by MainWindow
+        # The session's tasks, newest last, for the dashboard's agents and
+        # timeline cards: {"id", "label", "at" (wall clock), "secs", "ok"};
+        # "ok" is None while the task runs. on_change is called after each
+        # start and finish.
+        self.history: list[dict] = []
+        self.on_change = None
         self._tmr = QTimer(self)
         self._tmr.timeout.connect(self._tick)
         self._tmr.start(33)
+
+    _HISTORY = 40
 
     @property
     def busy(self) -> bool:
         return bool(self._tasks)
 
+    def running(self) -> list[tuple[str, float]]:
+        """(label, seconds so far) of each task running now, oldest first."""
+        now = time.monotonic()
+        return [(label, now - t0) for label, t0 in
+                sorted(self._tasks.values(), key=lambda v: v[1])]
+
     def start(self, tid: str, label: str) -> None:
         was = self.busy
         self._tasks[tid] = (label or "TASK", time.monotonic())
+        self.history.append({"id": tid, "label": label or "TASK", "at": time.time(),
+                             "secs": None, "ok": None})
+        del self.history[:-self._HISTORY]
         if not was and self.on_busy_changed:
             self.on_busy_changed(True)
+        if self.on_change:
+            self.on_change()
         self.update()
 
     def finish(self, tid: str, ok: bool = True) -> None:
@@ -1172,8 +1345,14 @@ class TaskBar(QWidget):
             label, t0 = item
             now = time.monotonic()
             self._last = (label, bool(ok), now - t0, now)
+            for row in reversed(self.history):
+                if row["id"] == tid and row["ok"] is None:
+                    row["ok"], row["secs"] = bool(ok), now - t0
+                    break
         if not self.busy and self.on_busy_changed:
             self.on_busy_changed(False)
+        if self.on_change:
+            self.on_change()
         self.update()
 
     def _tick(self) -> None:
@@ -1192,7 +1371,7 @@ class TaskBar(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         W, H = self.width(), self.height()
         # The row's hairline is drawn by its container, which also holds STOP.
-        p.fillRect(self.rect(), qcol(C.BG))
+        p.fillRect(self.rect(), qcol(C.PANEL))
 
         now = time.monotonic()
         x0, x1 = 22.0, W - 22.0
@@ -1276,23 +1455,115 @@ class _ScaledImage(QLabel):
             Qt.TransformationMode.SmoothTransformation))
 
 
-class MetricBar(QWidget):
+# ── Dashboard pieces ─────────────────────────────────────────────────────────
+# The command centre is built from a few painted widgets: the card every pane
+# sits in, a ring gauge, a voice meter, the round microphone, the TALK button,
+# a status tile and the memory map. All read class C when they paint, so the
+# accent picker and the light theme reach them without a rebuild.
 
-    def __init__(self, label: str, color: str = C.PRI, parent=None):
+def _caps(size: int, colour: str, weight: QFont.Weight = QFont.Weight.Bold,
+          spacing: float = 1.4) -> QLabel:
+    """A label in spaced capitals of the display face; text is set later."""
+    lbl = QLabel()
+    f = _display(size, weight)
+    f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, spacing)
+    lbl.setFont(f)
+    lbl.setStyleSheet(f"color: {colour}; background: transparent;")
+    return lbl
+
+
+def _text_label(size: int, colour: str, text: str = "") -> QLabel:
+    """A plain label of the text face."""
+    lbl = QLabel(text)
+    lbl.setFont(_font(size))
+    lbl.setStyleSheet(f"color: {colour}; background: transparent;")
+    return lbl
+
+
+class Card(QFrame):
+    """A pane of the command centre: dark glass edged with a hairline, a
+    bracket of light on each corner and a title in spaced capitals.
+
+    Children go in `body` (a QVBoxLayout). `head` is the title row: a card
+    adds a count or a link on its right with add_link()."""
+
+    _R = 8.0      # corner radius
+
+    def __init__(self, title: str = "", parent=None, pad: int = 14):
+        super().__init__(parent)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(pad, 11 if title else pad, pad, pad - 2)
+        outer.setSpacing(9)
+        self.head = QHBoxLayout()
+        self.head.setSpacing(6)
+        self.title = _caps(8, C.TEXT, spacing=1.8)
+        self.title.setText(title.upper())
+        self.head.addWidget(self.title)
+        self.head.addStretch()
+        if title:
+            outer.addLayout(self.head)
+        else:
+            self.title.hide()
+        self.body = QVBoxLayout()
+        self.body.setContentsMargins(0, 0, 0, 0)
+        self.body.setSpacing(6)
+        outer.addLayout(self.body, 1)
+
+    def add_link(self, text: str, slot=None) -> QPushButton:
+        """A small cyan word on the title row ("View all ›")."""
+        b = QPushButton(text)
+        b.setFont(_font(7, QFont.Weight.Bold))
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setStyleSheet(f"QPushButton {{ background: transparent; color: {C.PRI}; "
+                        f"border: none; padding: 0; }}"
+                        f"QPushButton:hover {{ color: {C.WHITE}; }}")
+        if slot is not None:
+            b.clicked.connect(slot)
+        self.head.addWidget(b)
+        return b
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        if not p.isActive():
+            return
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        g = QLinearGradient(0, 0, 0, r.height())
+        g.setColorAt(0.0, qcol(C.PANEL2))
+        g.setColorAt(1.0, qcol(C.PANEL))
+        p.setBrush(QBrush(g))
+        p.setPen(QPen(qcol(C.BORDER_B), 1))
+        p.drawRoundedRect(r, self._R, self._R)
+        # A bracket of light on each corner, just past the rounding.
+        pen = QPen(qcol(C.PRI, 190), 1.6)
+        pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+        p.setPen(pen)
+        L, k = 14.0, self._R + 2.0
+        x0, y0, x1, y1 = r.left(), r.top(), r.right(), r.bottom()
+        p.drawLines([QLineF(x0 + k, y0, x0 + k + L, y0), QLineF(x0, y0 + k, x0, y0 + k + L),
+                     QLineF(x1 - k, y0, x1 - k - L, y0), QLineF(x1, y0 + k, x1, y0 + k + L),
+                     QLineF(x0 + k, y1, x0 + k + L, y1), QLineF(x0, y1 - k, x0, y1 - k - L),
+                     QLineF(x1 - k, y1, x1 - k - L, y1), QLineF(x1, y1 - k, x1, y1 - k - L)])
+        p.end()
+
+
+class RingGauge(QWidget):
+    """A share in a ring (CPU, memory, disk): accent while there is room,
+    orange past 65 %, red past 85 %. The name and the figure sit inside."""
+
+    def __init__(self, label: str, parent=None):
         super().__init__(parent)
         self._label = label
-        self._color = color
         self._value = 0.0       # 0–100
-        self._text  = "--"
-        self.setFixedHeight(38)
-        self.setMinimumWidth(80)
+        self._text = "--"
+        self.setMinimumSize(70, 70)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
-    def set_value(self, pct: float, text: str):
+    def set_value(self, pct: float, text: str) -> None:
         v = max(0.0, min(100.0, pct))
         if v == self._value and text == self._text:
             return          # unchanged — skip the repaint
-        self._value = v
-        self._text  = text
+        self._value, self._text = v, text
         self.update()
 
     def paintEvent(self, _):
@@ -1300,30 +1571,421 @@ class MetricBar(QWidget):
         if not p.isActive():
             return
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        side = min(self.width(), self.height()) - 6.0
+        if side < 20:
+            p.end()
+            return
+        w = max(4.0, side * 0.085)
+        rect = QRectF((self.width() - side) / 2 + w / 2, (self.height() - side) / 2 + w / 2,
+                      side - w, side - w)
+        col = C.RED if self._value > 85 else C.ACC if self._value > 65 else C.PRI
+        p.setPen(QPen(qcol(C.BAR_BG), w))
+        p.drawEllipse(rect)
+        span = int(-self._value / 100.0 * 360 * 16)
+        if span:
+            glow = QPen(qcol(col, 50), w * 2.2)
+            glow.setCapStyle(Qt.PenCapStyle.RoundCap)
+            p.setPen(glow)
+            p.drawArc(rect, 90 * 16, span)
+            arc = QPen(qcol(col), w)
+            arc.setCapStyle(Qt.PenCapStyle.RoundCap)
+            p.setPen(arc)
+            p.drawArc(rect, 90 * 16, span)
+        f = _display(7, QFont.Weight.Bold)
+        f.setPixelSize(max(8, int(side * 0.13)))
+        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.0)
+        p.setFont(f)
+        p.setPen(qcol(C.TEXT_MED))
+        p.drawText(QRectF(rect.left(), rect.center().y() - side * 0.24, rect.width(), side * 0.18),
+                   Qt.AlignmentFlag.AlignCenter, self._label)
+        f = _display(12, QFont.Weight.Bold)
+        f.setPixelSize(max(10, int(side * 0.25)))
+        p.setFont(f)
+        p.setPen(qcol(C.WHITE if self._text not in ("--", "N/A") else C.TEXT_DIM))
+        p.drawText(QRectF(rect.left(), rect.center().y() - side * 0.07, rect.width(), side * 0.3),
+                   Qt.AlignmentFlag.AlignCenter, self._text)
+        p.end()
+
+
+class Waveform(QWidget):
+    """Bars that move with a sound level, as a voice meter.
+
+    `level()` returns 0..1 (the HUD's smoothed audio level) and `colour()`
+    the bars' colour; both are read at 20 Hz while the meter is on screen.
+    At rest the bars keep a low, slow ripple so the meter reads as alive."""
+
+    def __init__(self, level, colour, bars: int = 32, parent=None):
+        super().__init__(parent)
+        self._level, self._colour, self._bars = level, colour, bars
+        self._t = 0.0
+        self._n = 0
+        self.setMinimumHeight(24)
+        self._tmr = QTimer(self)
+        self._tmr.timeout.connect(self._tick)
+        self._tmr.start(50)
+
+    def _tick(self) -> None:
+        self._t += 0.05
+        self._n = (self._n + 1) % 2
+        # 20 Hz with sound, 10 Hz at rest: the ripple needs no more.
+        if ((self._level() > 0.02 or self._n == 0) and self.isVisible()
+                and not self.window().isMinimized()):
+            self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        if not p.isActive():
+            return
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        _paint_bars(p, QRectF(self.rect()), self._bars, self._level(), self._t,
+                    QColor(self._colour()))
+        p.end()
+
+
+def _paint_bars(p: QPainter, box: QRectF, bars: int, level: float, t: float,
+                col: QColor) -> None:
+    """Vertical bars centred on `box`'s middle line, tallest in the middle,
+    their height following `level` (0..1) with a ripple running through."""
+    if bars <= 0 or box.width() <= 0:
+        return
+    step = box.width() / bars
+    w = max(1.5, step * 0.45)
+    mid = box.center().y()
+    level = max(0.0, min(1.0, level))
+    p.setPen(Qt.PenStyle.NoPen)
+    for i in range(bars):
+        u = (i + 0.5) / bars
+        env = math.sin(math.pi * u) ** 1.5
+        ripple = 0.5 + 0.5 * math.sin(t * 5.0 + i * 0.9) * math.sin(t * 2.3 + i * 0.37)
+        h = box.height() * (0.10 + env * (0.32 * ripple + 0.58 * level * (0.35 + 0.65 * ripple)))
+        c = QColor(col)
+        c.setAlpha(int(110 + 145 * env))
+        p.setBrush(c)
+        x = box.left() + i * step + (step - w) / 2
+        p.drawRoundedRect(QRectF(x, mid - h / 2, w, h), w / 2, w / 2)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+
+
+class MicButton(QPushButton):
+    """The round microphone of the voice card: rings of light round a mic,
+    cyan while it listens, red and struck through while it is off."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.muted = False
+        self.setFixedSize(88, 88)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setStyleSheet("QPushButton { background: transparent; border: none; }")
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        if not p.isActive():
+            return
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        c = QPointF(self.width() / 2, self.height() / 2)
+        col = C.MUTED_C if self.muted else C.PRI
+        hover = self.underMouse()
+        g = QRadialGradient(c, 44)
+        g.setColorAt(0.45, qcol(col, 70 if hover else 45))
+        g.setColorAt(1.0, qcol(col, 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(g))
+        p.drawEllipse(c, 44, 44)
+        p.setBrush(QBrush(qcol(C.PANEL)))
+        p.setPen(QPen(qcol(col, 90), 1))
+        p.drawEllipse(c, 34, 34)
+        p.setPen(QPen(qcol(col, 230), 1.6))
+        p.setBrush(QBrush(qcol(C.PRI_GHO if not self.muted else C.BAD_BG)))
+        p.drawEllipse(c, 25, 25)
+        p.drawPixmap(int(c.x() - 12), int(c.y() - 12),
+                     _icon_pixmap("mic_off" if self.muted else "mic", C.WHITE, 24))
+        p.end()
+
+
+class TalkButton(QPushButton):
+    """TALK TO JARVIS, in the middle of the bottom bar: a pill of light with a
+    voice meter on each side. A click turns the microphone on or off; the
+    line under the words says what the assistant is doing."""
+
+    def __init__(self, level, parent=None):
+        super().__init__(parent)
+        self._level = level
+        self.title = "TALK TO JARVIS"
+        self.sub = "I am listening…"
+        self.colour = C.PRI
+        self._t = 0.0
+        self._n = 0
+        self.setFixedSize(340, 52)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setStyleSheet("QPushButton { background: transparent; border: none; }")
+        self._tmr = QTimer(self)
+        self._tmr.timeout.connect(self._tick)
+        self._tmr.start(50)
+
+    def _tick(self) -> None:
+        self._t += 0.05
+        self._n = (self._n + 1) % 2
+        # 20 Hz with sound, 10 Hz at rest, as the Waveform.
+        if ((self._level() > 0.02 or self._n == 0) and self.isVisible()
+                and not self.window().isMinimized()):
+            self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        if not p.isActive():
+            return
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(4, 4, -4, -4)
+        rad = r.height() / 2
+        col = QColor(self.colour)
+        p.setPen(QPen(qcol(self.colour, 60 if self.underMouse() else 36), 7))
+        p.drawRoundedRect(r, rad, rad)
+        g = QLinearGradient(0, r.top(), 0, r.bottom())
+        g.setColorAt(0.0, qcol(C.PRI_GHO))
+        g.setColorAt(1.0, qcol(C.PANEL))
+        p.setBrush(QBrush(g))
+        p.setPen(QPen(col, 1.4))
+        p.drawRoundedRect(r, rad, rad)
+        lvl = self._level()
+        side = r.width() * 0.22
+        _paint_bars(p, QRectF(r.left() + rad * 0.7, r.top() + 8, side, r.height() - 16),
+                    12, lvl, self._t, col)
+        _paint_bars(p, QRectF(r.right() - rad * 0.7 - side, r.top() + 8, side, r.height() - 16),
+                    12, lvl, self._t + 1.7, col)
+        f = _display(11, QFont.Weight.Bold)
+        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 2.0)
+        p.setFont(f)
+        p.setPen(qcol(C.WHITE))
+        p.drawText(QRectF(r.left(), r.top() + 5, r.width(), r.height() * 0.55),
+                   Qt.AlignmentFlag.AlignCenter, self.title)
+        p.setFont(_font(7))
+        p.setPen(qcol(C.TEXT_MED))
+        p.drawText(QRectF(r.left(), r.center().y() + 1, r.width(), r.height() * 0.45 - 4),
+                   Qt.AlignmentFlag.AlignCenter, self.sub)
+        p.end()
+
+
+class Tile(QWidget):
+    """A small framed row: an icon in a lit square, a name, and a status in
+    the status's colour. `active` adds a moving voice meter on the right, for
+    an agent at work. A click emits `clicked`.
+
+    `colour` is a hex string, or the name of a palette entry ("PRI") read at
+    each paint, so a tile in the accent follows the colour picker."""
+
+    clicked = pyqtSignal()
+
+    def __init__(self, icon: str, title: str, status: str = "", colour: str = "",
+                 parent=None):
+        super().__init__(parent)
+        self.icon, self.title, self.status = icon, title, status
+        self.colour = colour or "PRI"
+        self.active = False
+        self._t = 0.0
+        self.setMinimumHeight(40)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def set(self, title: str | None = None, status: str | None = None,
+            colour: str | None = None, icon: str | None = None,
+            active: bool | None = None) -> None:
+        """Changes what the tile says; repaints only when something moved."""
+        new = (title if title is not None else self.title,
+               status if status is not None else self.status,
+               colour if colour is not None else self.colour,
+               icon if icon is not None else self.icon,
+               active if active is not None else self.active)
+        if new != (self.title, self.status, self.colour, self.icon, self.active):
+            self.title, self.status, self.colour, self.icon, self.active = new
+            self.update()
+
+    def advance(self, dt: float) -> None:
+        """Moves the meter of an active tile on; called by its card's timer."""
+        if self.active:
+            self._t += dt
+            self.update()
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        super().mousePressEvent(e)
+
+    def enterEvent(self, e):
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self.update()
+        super().leaveEvent(e)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        if not p.isActive():
+            return
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        hover = self.underMouse()
+        hue = getattr(C, self.colour, self.colour)      # "PRI" → the accent now
+        p.setBrush(QBrush(qcol(C.PRI_GHO if hover else C.PANEL)))
+        p.setPen(QPen(qcol(C.PRI_DIM if hover else C.BORDER), 1))
+        p.drawRoundedRect(r, 6, 6)
+        s = min(30.0, r.height() - 10)
+        box = QRectF(r.left() + 6, r.center().y() - s / 2, s, s)
+        p.setBrush(QBrush(qcol(hue, 28)))
+        p.setPen(QPen(qcol(hue, 120), 1))
+        p.drawRoundedRect(box, 5, 5)
+        ic = int(s * 0.62)
+        p.drawPixmap(int(box.center().x() - ic / 2), int(box.center().y() - ic / 2),
+                     _icon_pixmap(self.icon, hue, ic))
+        tx = box.right() + 9
+        meter = r.width() * 0.32 if self.active and r.width() > 190 else 0.0
+        tw = max(10.0, r.right() - tx - meter - 8)
+        f = _font(8, QFont.Weight.Bold)
+        p.setFont(f)
+        fm = QFontMetricsF(f)
+        p.setPen(qcol(C.WHITE))
+        line_h = fm.height()
+        top = r.center().y() - line_h - 1 if self.status else r.center().y() - line_h / 2
+        p.drawText(QRectF(tx, top, tw, line_h), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                   fm.elidedText(self.title, Qt.TextElideMode.ElideRight, int(tw)))
+        if self.status:
+            f2 = _font(7)
+            p.setFont(f2)
+            fm2 = QFontMetricsF(f2)
+            p.setPen(qcol(hue))
+            p.drawText(QRectF(tx, r.center().y() + 1, tw, fm2.height()),
+                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                       fm2.elidedText(self.status, Qt.TextElideMode.ElideRight, int(tw)))
+        if meter:
+            _paint_bars(p, QRectF(r.right() - meter - 6, r.top() + 8, meter, r.height() - 16),
+                        14, 0.55, self._t, QColor(hue))
+        p.end()
+
+
+class Constellation(QWidget):
+    """The memory map: one star per field of the memory, as bright as the
+    field holds facts, joined in the order the fields come. Placed from the
+    field's name, so a field keeps its place from one refresh to the next."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._fields: list[tuple[str, int]] = []
+        self.setMinimumSize(110, 70)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    def set_fields(self, fields: list[tuple[str, int]]) -> None:
+        if fields != self._fields:
+            self._fields = list(fields)
+            self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        if not p.isActive():
+            return
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         W, H = self.width(), self.height()
+        pts = []
+        # With nothing remembered yet, a faint sketch of the map to come.
+        fields = self._fields or [(f"empty{i}", 0) for i in range(7)]
+        n = len(fields)
+        for i, (key, count) in enumerate(fields):
+            rnd = random.Random(sum(map(ord, key)) * 31 + i)
+            x = W * (0.08 + 0.84 * (i + 0.5) / n) + rnd.uniform(-0.04, 0.04) * W
+            y = H * rnd.uniform(0.15, 0.85)
+            pts.append((QPointF(x, y), count))
+        empty = not self._fields
+        if len(pts) > 1:
+            p.setPen(QPen(qcol(C.PRI, 35 if empty else 90), 1))
+            p.drawPolyline(*[pt for pt, _ in pts])
+        top = max([c for _, c in pts] or [1]) or 1
+        p.setPen(Qt.PenStyle.NoPen)
+        for pt, count in pts:
+            k = 0.35 + 0.65 * (count / top)
+            rad = 2.0 + 3.5 * k
+            g = QRadialGradient(pt, rad * 3)
+            g.setColorAt(0.0, qcol(C.PRI, int((40 if empty else 120) * k)))
+            g.setColorAt(1.0, qcol(C.PRI, 0))
+            p.setBrush(QBrush(g))
+            p.drawEllipse(pt, rad * 3, rad * 3)
+            p.setBrush(QBrush(qcol(C.WHITE if count else C.TEXT_DIM, 255 if count else 120)))
+            p.drawEllipse(pt, rad * 0.6, rad * 0.6)
+        if empty:
+            p.setPen(qcol(C.TEXT_MED))
+            p.setFont(_font(8))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "No memory yet")
+        p.end()
 
-        # A label, a figure and a hairline gauge: no box around them.
-        if self._value > 85:
-            bar_col = qcol(C.RED)
-        elif self._value > 65:
-            bar_col = qcol(C.ACC)
-        else:
-            bar_col = qcol(self._color)
 
-        p.setFont(_font(7, QFont.Weight.Bold))
-        p.setPen(QPen(qcol(C.TEXT_MED), 1))
-        p.drawText(QRectF(2, 0, 60, H - 8), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self._label)
+class TimelineView(QWidget):
+    """The session's last tasks, newest first: the hour, the task on a line
+    of light, and how it went (running, done in so long, failed).
 
-        p.setFont(_serif(15))
-        p.setPen(QPen(qcol(C.WHITE) if self._text not in ("--", "N/A") else qcol(C.TEXT_DIM), 1))
-        p.drawText(QRectF(0, 0, W - 2, H - 8), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, self._text)
+    Rows are TaskBar.history entries: {"label", "at", "secs", "ok"}."""
 
-        bar_y = H - 4.0
-        p.fillRect(QRectF(2, bar_y, W - 4, 1), qcol(C.BORDER))
-        fill_w = (W - 4) * self._value / 100.0
-        if fill_w > 0:
-            p.fillRect(QRectF(2, bar_y - 0.5, fill_w, 2), bar_col)
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._rows: list[dict] = []
+        self.setMinimumHeight(60)
 
+    def set_rows(self, rows: list[dict]) -> None:
+        self._rows = [dict(r) for r in rows]
+        self.update()
+
+    @staticmethod
+    def _outcome(row: dict) -> tuple[str, str]:
+        if row.get("ok") is None:
+            return f"Running · {time.time() - row['at']:.0f}s", C.ACC2
+        if row["ok"]:
+            return f"Done · {row['secs']:.1f}s", C.GREEN
+        return "Failed", C.RED
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        if not p.isActive():
+            return
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        W, H = self.width(), self.height()
+        if not self._rows:
+            p.setFont(_font(8))
+            p.setPen(qcol(C.TEXT_DIM))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter,
+                       "No task yet this session")
+            p.end()
+            return
+        n = 4
+        step = H / n
+        tf = _display(8, QFont.Weight.DemiBold, tabular=True)
+        lf = _font(8)
+        sf = _font(7)
+        tx = QFontMetricsF(tf).horizontalAdvance("00:00") + 6
+        lx = tx + 14
+        p.setPen(QPen(qcol(C.BORDER_B), 1))
+        p.drawLine(QPointF(tx + 5, step * 0.5), QPointF(tx + 5, step * (len(self._rows) - 0.5)))
+        for i, row in enumerate(self._rows[:n]):
+            cy = step * (i + 0.5)
+            status, col = self._outcome(row)
+            p.setFont(tf)
+            p.setPen(qcol(C.TEXT_DIM))
+            p.drawText(QRectF(0, cy - 9, tx, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                       time.strftime("%H:%M", time.localtime(row["at"])))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(qcol(col))
+            p.drawEllipse(QPointF(tx + 5, cy), 3, 3)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setFont(sf)
+            sw = QFontMetricsF(sf).horizontalAdvance(status) + 4
+            p.setPen(qcol(col))
+            p.drawText(QRectF(W - sw, cy - 10, sw, 16), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                       status)
+            p.setFont(lf)
+            fm = QFontMetricsF(lf)
+            lw = max(10.0, W - lx - sw - 8)
+            p.setPen(qcol(C.TEXT))
+            p.drawText(QRectF(lx, cy - 10, lw, 16), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                       fm.elidedText(row["label"].capitalize(), Qt.TextElideMode.ElideRight, int(lw)))
+            # A hairline under the task, lit in its outcome's colour.
+            p.fillRect(QRectF(lx, cy + 8, W - lx, 1), qcol(C.BORDER))
+            p.fillRect(QRectF(lx, cy + 7.5, (W - lx) * (0.45 if row.get("ok") is None else 1.0), 2),
+                       qcol(col, 150))
         p.end()
 
 class LogWidget(QTextEdit):
@@ -1404,8 +2066,12 @@ class LogWidget(QTextEdit):
         if speaker:
             label = QTextCharFormat()
             label.setFont(_font(7, QFont.Weight.Bold))
-            label.setForeground(QBrush(qcol(C.PRI if who == "ai" else C.TEXT_DIM)))
+            label.setForeground(QBrush(qcol(C.PRI if who == "ai" else C.TEXT_MED)))
             cur.insertText(self._ai_name_lc.upper() if who == "ai" else "YOU", label)
+            when = QTextCharFormat()
+            when.setFont(_font(7))
+            when.setForeground(QBrush(qcol(C.TEXT_DIM)))
+            cur.insertText("   " + time.strftime("%H:%M"), when)
             cur.insertText(" ", label)        # a line break inside the paragraph
             body = QTextCharFormat()
             body.setFont(_font(10))
@@ -1527,7 +2193,7 @@ class _DropCanvas(QWidget):
 
     def _paint_idle(self, p, W, H, hover):
         cx, cy = W / 2, H / 2
-        p.setFont(_serif(14, italic=True))
+        p.setFont(_display(14))
         p.setPen(QPen(qcol(C.PRI if hover else C.TEXT_MED), 1))
         p.drawText(QRectF(0, cy - 22, W, 24), Qt.AlignmentFlag.AlignCenter,
                    "Drop a file, or click to browse")
@@ -1538,7 +2204,7 @@ class _DropCanvas(QWidget):
 
     def _paint_drag_over(self, p, W, H):
         cx, cy = W / 2, H / 2
-        p.setFont(_serif(15, italic=True))
+        p.setFont(_display(15))
         p.setPen(QPen(qcol(C.PRI), 1))
         p.drawText(QRectF(0, cy - 12, W, 24), Qt.AlignmentFlag.AlignCenter, "Release to load")
 
@@ -1553,7 +2219,7 @@ class _DropCanvas(QWidget):
         p.setPen(QPen(qcol(C.PRI_DIM), 1))
         p.setBrush(QBrush(qcol(C.INPUT)))
         p.drawRect(plate)
-        p.setFont(_serif(12 if len(ext_str) <= 4 else 9, QFont.Weight.DemiBold))
+        p.setFont(_display(12 if len(ext_str) <= 4 else 9, QFont.Weight.Bold))
         p.setPen(QPen(qcol(C.PRI), 1))
         p.drawText(plate, Qt.AlignmentFlag.AlignCenter, ext_str[:6])
         p.setBrush(Qt.BrushStyle.NoBrush)
@@ -4686,6 +5352,7 @@ class MainWindow(QMainWindow):
     _task_end_sig   = pyqtSignal(str, bool)  # (task id, ok) — it finished
     _image_sig      = pyqtSignal(str, str)   # (file path, title) — chart / image
     _media_close_sig = pyqtSignal()
+    _slow_sig       = pyqtSignal(object)     # dashboard figures read off the UI thread
 
     def __init__(self):
         super().__init__()
@@ -4702,14 +5369,14 @@ class MainWindow(QMainWindow):
             apply_ui_accent(_ui_color)
 
         self.setWindowTitle(f"{_display} — {APP_VERSION}")
-        self.setMinimumSize(_MIN_W, _MIN_H)
-        self.resize(_DEFAULT_W, _DEFAULT_H)
-
+        # The dashboard wants room; on a small screen it takes what there is.
         screen = QApplication.primaryScreen().availableGeometry()
-        self.move(
-            (screen.width()  - _DEFAULT_W) // 2,
-            (screen.height() - _DEFAULT_H) // 2,
-        )
+        w = min(_DEFAULT_W, screen.width() - 40)
+        h = min(_DEFAULT_H, screen.height() - 40)
+        self.setMinimumSize(min(_MIN_W, w), min(_MIN_H, h))
+        self.resize(w, h)
+        self.move(screen.x() + (screen.width() - w) // 2,
+                  screen.y() + (screen.height() - h) // 2)
 
         self.on_text_command   = None
         self.on_remote_clicked = None   # callable: () -> (url, key) | None
@@ -4738,18 +5405,17 @@ class MainWindow(QMainWindow):
         self._remote_overlay: RemoteKeyOverlay | None = None
         self._customize_overlay: CustomizeOverlay | None = None
 
+        self.on_briefing      = None    # callable: () -> None — the briefing, now
+        self._focus           = False   # FOCUS MODE: the core and the conversation only
+        self._side_compact    = False   # the navigation column shows icons only
+        self._live_key        = None    # last state painted on the bars (see _sync_live)
+        self._slow: dict      = {}      # last _gather_slow() result
+        self._wake_cache: dict | None = None   # last _wake_state(), off the UI thread
+        self._accent_icons: list = []   # (widget, icon, size) drawn in the accent
+
         central = QWidget()
         central.setStyleSheet(f"background: {C.BG};")
         self.setCentralWidget(central)
-
-        root = QVBoxLayout(central)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
-        root.addWidget(self._build_header())
-
-        body = QHBoxLayout()
-        body.setContentsMargins(0, 0, 0, 0)
-        body.setSpacing(0)
 
         # Center column: HUD + resizable content panel via QSplitter
         self.hud = HudCanvas(_display)
@@ -4965,7 +5631,7 @@ class MainWindow(QMainWindow):
         self._interrupt_btn.hide()
         _foot = QWidget()
         _foot.setObjectName("StageFoot")
-        _foot.setStyleSheet(f"QWidget#StageFoot {{ background: {C.BG}; "
+        _foot.setStyleSheet(f"QWidget#StageFoot {{ background: {C.PANEL}; "
                             f"border-top: 1px solid {C.BORDER}; }}")
         _foot_h = QHBoxLayout(_foot)
         _foot_h.setContentsMargins(0, 0, 0, 0)
@@ -4982,7 +5648,7 @@ class MainWindow(QMainWindow):
         self._center_split = QSplitter(Qt.Orientation.Vertical)
         self._center_split.setStyleSheet(f"""
             QSplitter::handle {{
-                background: {C.BG};
+                background: {C.PANEL};
                 border-top: 1px solid {C.BORDER};
                 height: 5px;
             }}
@@ -4997,16 +5663,38 @@ class MainWindow(QMainWindow):
         self._center_split.setStretchFactor(1, 1)
         self._center_split.setCollapsible(0, False)
 
-        # Stack: 0 = the HUD column above, 1 = the Direction Projet page,
-        # added the first time the header button opens it.
+        # The window: the navigation column on the left; on the right the top
+        # bar, then the dashboard (or the Direction Projet page) beside the
+        # conversation; the bottom bar under everything.
+        # Stack: 0 = the dashboard round the core, 1 = the Direction Projet
+        # page, added the first time it is opened.
         self._mode_stack = QStackedWidget()
-        self._mode_stack.addWidget(self._center_split)
-        body.addWidget(self._mode_stack, stretch=5)
-
+        self._mode_stack.addWidget(self._build_dashboard(self._center_split))
         self._right_panel = self._build_right_panel()
-        body.addWidget(self._right_panel, stretch=0)
 
-        root.addLayout(body, stretch=1)
+        body = QHBoxLayout()
+        body.setContentsMargins(14, 14, 14, 14)
+        body.setSpacing(12)
+        body.addWidget(self._mode_stack, stretch=1)
+        body.addWidget(self._right_panel)
+
+        main_col = QVBoxLayout()
+        main_col.setContentsMargins(0, 0, 0, 0)
+        main_col.setSpacing(0)
+        main_col.addWidget(self._build_topbar())
+        main_col.addLayout(body, stretch=1)
+
+        upper = QHBoxLayout()
+        upper.setContentsMargins(0, 0, 0, 0)
+        upper.setSpacing(0)
+        upper.addWidget(self._build_sidebar())
+        upper.addLayout(main_col, stretch=1)
+
+        root = QVBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addLayout(upper, stretch=1)
+        root.addWidget(self._build_footer())
 
         # The side menu (floating, built after the central layout is done).
         self._menu = self._build_menu()
@@ -5015,7 +5703,22 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
         self._stop_tmr = QTimer(self)
         self._stop_tmr.timeout.connect(self._sync_stop_btn)
+        self._stop_tmr.timeout.connect(self._sync_live)
         self._stop_tmr.start(200)
+        # The dashboard's slow figures (memory, engines, specialists, disk)
+        # are read off the UI thread every 20 s; the tasks cards follow the
+        # task bar and tick each second while something runs.
+        self._slow_sig.connect(self._apply_slow)
+        self._slow_tmr = QTimer(self)
+        self._slow_tmr.timeout.connect(self._refresh_slow)
+        self._slow_tmr.start(20000)
+        QTimer.singleShot(800, self._refresh_slow)
+        self._task_bar.on_change = self._refresh_tasks
+        self._tasks_tmr = QTimer(self)
+        self._tasks_tmr.timeout.connect(self._tick_tasks)
+        self._tasks_tmr.start(250)
+        self._tasks_n = 0
+        self._refresh_tasks()
         self._update_autostart_btn(self._check_autostart())
         from memory.config_manager import get_brief_enabled as _gbe
         self._update_brief_btn(_gbe())
@@ -5087,8 +5790,8 @@ class MainWindow(QMainWindow):
         pw = _CameraPreview._W
         ph = self._cam_preview.height()
         self._cam_preview.setGeometry(
-            cw.width() - _RIGHT_W - pw - 12,
-            cw.height() - ph - 28,
+            cw.width() - _RIGHT_W - pw - 40,
+            cw.height() - _FOOTER_H - ph - 28,
             pw, ph,
         )
 
@@ -5794,10 +6497,11 @@ class MainWindow(QMainWindow):
         pw = _CameraPreview._W
         ph = self._cam_preview.height() or _CameraPreview._H
         self._cam_preview.setGeometry(
-            cw.width() - _RIGHT_W - pw - 12,
-            cw.height() - ph - 28,
+            cw.width() - _RIGHT_W - pw - 40,
+            cw.height() - _FOOTER_H - ph - 28,
             pw, ph,
         )
+        self._apply_responsive()
         # Clipboard panel — bottom-center
         if hasattr(self, '_clipboard_panel') and self._clipboard_panel.isVisible():
             self._position_clipboard_panel()
@@ -5806,143 +6510,752 @@ class MainWindow(QMainWindow):
         self._fit_video()
 
     def _update_metrics(self):
+        """Every 2 s: the machine's figures — rings, uptime, network and the
+        system tile — all read without blocking."""
         snap = _metrics.snapshot()
+        cpu, mem, net = snap["cpu"], snap["mem"], snap["net"]
+        self._ring_cpu.set_value(cpu, f"{cpu:.0f}%")
+        self._ring_mem.set_value(mem, f"{mem:.0f}%")
+        disk = self._slow.get("disk")
+        if disk is not None:
+            self._ring_disk.set_value(disk, f"{disk:.0f}%")
 
-        # CPU
-        cpu = snap["cpu"]
-        self._bar_cpu.set_value(cpu, f"{cpu:.0f}%")
-
-        # MEM
-        mem = snap["mem"]
-        self._bar_mem.set_value(mem, f"{mem:.0f}%")
-
-        # NET
-        net = snap["net"]
-        if net < 1.0:
-            net_str = f"{net*1024:.0f}KB/s"
-        else:
-            net_str = f"{net:.1f}MB/s"
-        net_pct = min(100, net * 10)  # 10 MB/s = %100
-        self._bar_net.set_value(net_pct, net_str)
-
-        # GPU
-        gpu = snap["gpu"]
-        if gpu >= 0:
-            self._bar_gpu.set_value(gpu, f"{gpu:.0f}%")
-        else:
-            self._bar_gpu.set_value(0, "N/A")
-
-        # TMP
-        tmp = snap["tmp"]
-        if tmp >= 0:
-            tmp_pct = min(100, (tmp / 100) * 100)
-            self._bar_tmp.set_value(tmp_pct, f"{tmp:.0f}°C")
-        else:
-            self._bar_tmp.set_value(0, "N/A")
-
+        extra = []
+        if snap["gpu"] >= 0:
+            extra.append(f"GPU {snap['gpu']:.0f}%")
+        if snap["tmp"] >= 0:
+            extra.append(f"TEMP {snap['tmp']:.0f}°C")
         try:
-            boot_t  = psutil.boot_time()
-            elapsed = time.time() - boot_t
-            h = int(elapsed // 3600)
-            m = int((elapsed % 3600) // 60)
-            self._uptime_lbl.setText(f"UP  {h:02d}:{m:02d}")
+            extra.append(f"PROC {len(psutil.pids())}")
         except Exception:
-            self._uptime_lbl.setText("UP  --:--")
+            pass
+        self._sys_extra.setText("   ·   ".join(extra))
 
+        net_str = f"{net * 1024:.0f} KB/s" if net < 1.0 else f"{net:.1f} MB/s"
+        self._chip_net.set(title=net_str)
         try:
-            proc_count = len(psutil.pids())
-            self._proc_lbl.setText(f"PROC  {proc_count}")
+            elapsed = time.time() - psutil.boot_time()
+            self._chip_up.set(title=f"{int(elapsed // 3600):02d} h {int(elapsed % 3600 // 60):02d}")
         except Exception:
-            self._proc_lbl.setText("PROC  --")
+            self._chip_up.set(title="--")
 
+        load = max(cpu, mem)
+        self._tile_system.set(status="High load" if load > 85 else
+                              "Busy" if load > 65 else "Optimal",
+                              colour=C.RED if load > 85 else C.ACC if load > 65 else C.GREEN)
 
-    def _build_header(self) -> QWidget:
+    # ── The command centre: sidebar, top bar, dashboard, bottom bar ─────────
+
+    def _build_sidebar(self) -> QWidget:
+        """The navigation column: the name, the pages and panels, and the
+        voice card (meter, microphone, FOCUS MODE) at the bottom."""
         w = QWidget()
-        w.setObjectName("Header")
-        w.setFixedHeight(_HEADER_H)
-        w.setStyleSheet(f"QWidget#Header {{ background: {C.BG}; "
-                        f"border-bottom: 1px solid {C.BORDER}; }}")
-        lay = QHBoxLayout(w)
-        lay.setContentsMargins(28, 0, 22, 0)
-        lay.setSpacing(0)
+        w.setObjectName("Sidebar")
+        w.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        w.setFixedWidth(_SIDE_W)
+        w.setStyleSheet(f"QWidget#Sidebar {{ background: {C.DARK}; "
+                        f"border-right: 1px solid {C.BORDER}; }}")
+        self._sidebar = w
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(14, 0, 14, 16)
+        lay.setSpacing(4)
 
-        # Left: the name, as a shop sets its wordmark.
-        brand = QVBoxLayout(); brand.setSpacing(0)
-        _disp = self._assistant_name.upper()
-        self._title_lbl = QLabel(_disp)
-        _tf = _serif(20, QFont.Weight.Medium)
-        _tf.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 5)
-        self._title_lbl.setFont(_tf)
-        self._title_lbl.setStyleSheet(f"color: {C.WHITE}; background: transparent;")
-        brand.addWidget(self._title_lbl)
-        _sub_text = ("A Friendly Assistant"
-                     if _disp in ("JARVIS", "J.A.R.V.I.S")
-                     else "Personal AI Assistant")
-        self._sub_lbl = QLabel(_sub_text)
-        self._sub_lbl.setFont(_serif(10, QFont.Weight.Normal, italic=True))
-        self._sub_lbl.setStyleSheet(f"color: {C.PRI}; background: transparent;")
-        brand.addWidget(self._sub_lbl)
-        lay.addLayout(brand)
-        lay.addStretch()
+        # The name, beside the mark of the core. Plain containers are made
+        # transparent: the page's background would otherwise paint them.
+        brand = QWidget()
+        brand.setStyleSheet("background: transparent;")
+        brand.setFixedHeight(_HEADER_H)
+        bl = QHBoxLayout(brand)
+        bl.setContentsMargins(4, 0, 0, 0)
+        bl.setSpacing(10)
+        self._brand_mark = QLabel()
+        self._brand_mark.setPixmap(_icon_pixmap("core", C.PRI, 34))
+        self._brand_mark.setStyleSheet("background: transparent;")
+        self._accent_icons.append((self._brand_mark, "core", 34))
+        bl.addWidget(self._brand_mark)
+        names = QVBoxLayout()
+        names.setSpacing(0)
+        self._title_lbl = _caps(17, C.WHITE, spacing=5.0)
+        self._title_lbl.setText(self._assistant_name.upper())
+        names.addWidget(self._title_lbl)
+        self._sub_lbl = _caps(7, C.PRI, QFont.Weight.DemiBold, spacing=2.2)
+        self._sub_lbl.setText("COMMAND CENTER")
+        names.addWidget(self._sub_lbl)
+        self._brand_names = QWidget()
+        self._brand_names.setLayout(names)
+        bl.addWidget(self._brand_names)
+        bl.addStretch()
+        lay.addWidget(brand)
+        lay.addSpacing(10)
 
-        # Centre: the two things that take over the window — the project
-        # page, and listening to a lecture.
-        def _nav(text: str, tip: str, slot) -> QPushButton:
+        self._nav_btns: list[tuple[QPushButton, str]] = []
+
+        def nav(icon: str, text: str, tip: str, slot, checkable: bool = False) -> QPushButton:
             b = QPushButton(text)
-            b.setFixedHeight(28)
-            b.setFont(_font(8, QFont.Weight.Bold))
+            b.setFixedHeight(40)
+            b.setFont(_font(9))
+            b.setIcon(_line_icon(icon, C.TEXT_MED))
+            b.setIconSize(QSize(18, 18))
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setToolTip(tip)
-            b.setStyleSheet(_nav_style())
+            b.setCheckable(checkable)
+            b.setStyleSheet(_side_style())
             b.clicked.connect(slot)
             lay.addWidget(b)
+            self._nav_btns.append((b, text))
             return b
 
-        self._dir_btn = _nav("DIRECTION PROJET",
-                             "Direction Projet — un brief, et Jarvis fait tout le dossier",
-                             self._toggle_direction)
-        self._dir_btn.setCheckable(True)
-        # « Écoute le cours » (actions/lecture.py): the same word starts the
+        self._home_btn = nav("grid", "Command Center", "The dashboard round the core",
+                             self._close_direction, checkable=True)
+        self._home_btn.setChecked(True)
+        self._dir_btn = nav("folder", "Direction Projet",
+                            "Direction Projet — un brief, et Jarvis fait tout le dossier",
+                            self._toggle_direction, checkable=True)
+        # « Écoute le cours » (actions/lecture.py): the same line starts the
         # listening and stops it, and the synthesis is made.
-        self._lecture_btn = _nav("", "", self._toggle_lecture)
+        self._lecture_btn = nav("headset", "Écoute le cours", "", self._toggle_lecture)
         self._style_lecture_btn(False)
+        self._mem_btn = nav("database", "Memory", "What the assistant remembers",
+                            self._open_memory_panel)
+        nav("chip", "AI Engine", "Claude or Gemini only, models, usage", self._open_claude_panel)
+        self._plug_btn = nav("blocks", "Plugins", "Turn plugins on or off",
+                             self._open_plugin_manager)
+        nav("speaker", "Audio Devices", "Microphone and speakers", self._open_audio_devices)
+        nav("sliders", "Customise", "Name, voice and colour of the assistant",
+            self._open_customize)
+        nav("phone", "Remote Control", "Use the assistant from your phone", self._open_remote)
         lay.addStretch()
 
-        # Right: the time, and the menu that holds everything else.
-        right_col = QVBoxLayout(); right_col.setSpacing(0)
-        self._clock_lbl = QLabel("00:00")
-        self._clock_lbl.setFont(_serif(17, QFont.Weight.Medium, tabular=True))
-        self._clock_lbl.setStyleSheet(f"color: {C.WHITE}; background: transparent;")
-        self._clock_lbl.setAlignment(Qt.AlignmentFlag.AlignRight)
-        right_col.addWidget(self._clock_lbl)
-        self._date_lbl = QLabel("")
-        self._date_lbl.setFont(_font(7, QFont.Weight.Bold))
-        self._date_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-        self._date_lbl.setAlignment(Qt.AlignmentFlag.AlignRight)
-        right_col.addWidget(self._date_lbl)
-        lay.addLayout(right_col)
-        lay.addSpacing(14)
-        self._menu_btn = _nav("MENU", "Controls, assistant, setup and system", self._toggle_menu)
-        self._menu_btn.setCheckable(True)
+        # The voice card: what the microphone hears, and the switch for it.
+        self._voice_card = Card("Voice status", pad=12)
+        vb = self._voice_card.body
+        vb.setSpacing(4)
+        self._side_wave = Waveform(lambda: self.hud._amp_disp,
+                                   lambda: C.MUTED_C if self._muted else C.PRI, bars=30)
+        self._side_wave.setFixedHeight(34)
+        vb.addWidget(self._side_wave)
+        self._voice_state = _text_label(8, C.TEXT_MED, "Listening…")
+        self._voice_state.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        vb.addWidget(self._voice_state)
+        self._mic_big = MicButton()
+        self._mic_big.clicked.connect(self._toggle_mute)
+        vb.addWidget(self._mic_big, alignment=Qt.AlignmentFlag.AlignHCenter)
+        self._mic_hint = _text_label(7, C.TEXT_DIM, "Tap to mute  ·  F4")
+        self._mic_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        vb.addWidget(self._mic_hint)
+        lay.addWidget(self._voice_card)
+        lay.addSpacing(8)
+        self._focus_btn = QPushButton("  Focus Mode")
+        self._focus_btn.setFixedHeight(38)
+        self._focus_btn.setFont(_font(8, QFont.Weight.Bold))
+        self._focus_btn.setIcon(_line_icon("spark", C.PRI, 16))
+        self._accent_icons.append((self._focus_btn, "spark", 16))
+        self._focus_btn.setCheckable(True)
+        self._focus_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._focus_btn.setToolTip("Only the core and the conversation")
+        self._focus_btn.setStyleSheet(_ghost_style(radius=19).replace(
+            "text-align: left", "text-align: center"))
+        self._focus_btn.clicked.connect(self._toggle_focus)
+        lay.addWidget(self._focus_btn)
         return w
 
+    def _set_side_compact(self, compact: bool) -> None:
+        """Icons only on a narrow window; the names and the voice card come
+        back when there is room."""
+        self._side_compact = compact
+        self._sidebar.setFixedWidth(_SIDE_W_S if compact else _SIDE_W)
+        self._brand_names.setVisible(not compact)
+        self._voice_card.setVisible(not compact)
+        self._focus_btn.setText("" if compact else "  Focus Mode")
+        for b, text in self._nav_btns:
+            if b is self._lecture_btn:
+                continue                    # its text is set by _style_lecture_btn
+            b.setText("" if compact else text)
+            b.setStyleSheet(_side_style(compact=compact))
+        self._style_lecture_btn(self._lecture is not None)
+
+    def _build_topbar(self) -> QWidget:
+        """The status of the assistant on the left, the date and the time in
+        the middle, full screen, settings and the user on the right."""
+        w = QWidget()
+        w.setObjectName("Topbar")
+        w.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        w.setFixedHeight(_HEADER_H)
+        w.setStyleSheet(f"QWidget#Topbar {{ background: {C.DARK}; "
+                        f"border-bottom: 1px solid {C.BORDER}; }}")
+        grid = QGridLayout(w)
+        grid.setContentsMargins(20, 0, 20, 0)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(2, 1)
+
+        # Left: SYSTEM STATUS · ONLINE, in a pill.
+        pill = QFrame()
+        pill.setObjectName("Pill")
+        pill.setStyleSheet(f"QFrame#Pill {{ background: {C.PANEL}; "
+                           f"border: 1px solid {C.BORDER_B}; border-radius: 15px; }}")
+        pill.setFixedHeight(30)
+        pl = QHBoxLayout(pill)
+        pl.setContentsMargins(14, 0, 14, 0)
+        pl.setSpacing(8)
+        cap = _caps(8, C.TEXT, spacing=1.6)
+        cap.setText("SYSTEM STATUS")
+        pl.addWidget(cap)
+        self._status_dot = QLabel("●")
+        self._status_dot.setFont(_font(8))
+        pl.addWidget(self._status_dot)
+        self._status_word = _caps(8, C.GREEN, spacing=1.6)
+        pl.addWidget(self._status_word)
+        grid.addWidget(pill, 0, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+        # Middle: the date over the time, lit.
+        mid = QVBoxLayout()
+        mid.setSpacing(0)
+        self._date_lbl = _text_label(8, C.TEXT_MED)
+        self._date_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        mid.addWidget(self._date_lbl)
+        self._clock_lbl = QLabel("00:00:00")
+        f = _display(21, QFont.Weight.Bold, tabular=True)
+        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 2.0)
+        self._clock_lbl.setFont(f)
+        self._clock_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._clock_lbl.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        glow = QGraphicsDropShadowEffect(self._clock_lbl)
+        glow.setOffset(0, 0)
+        glow.setBlurRadius(18)
+        glow.setColor(qcol(C.PRI, 170))
+        self._clock_lbl.setGraphicsEffect(glow)
+        mid.addWidget(self._clock_lbl)
+        grid.addLayout(mid, 0, 1, Qt.AlignmentFlag.AlignCenter)
+
+        # Right: full screen, settings, and who is at the controls.
+        right = QHBoxLayout()
+        right.setSpacing(8)
+
+        def square(icon: str, tip: str, slot, checkable: bool = False) -> QPushButton:
+            b = QPushButton()
+            b.setIcon(_line_icon(icon, C.TEXT_MED))
+            b.setIconSize(QSize(18, 18))
+            b.setFixedSize(38, 38)
+            b.setCheckable(checkable)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setToolTip(tip)
+            b.setStyleSheet(_ghost_style().replace("padding: 0 12px", "padding: 0"))
+            b.clicked.connect(slot)
+            right.addWidget(b)
+            return b
+
+        square("expand", "Full screen  ·  F11", self._toggle_fullscreen)
+        self._menu_btn = square("gear", "Settings: wake word, push-to-talk, start-up, plugins",
+                                self._toggle_menu, checkable=True)
+        self._user_btn = QPushButton()
+        self._user_btn.setFixedHeight(38)
+        self._user_btn.setIcon(_line_icon("user", C.PRI, 18))
+        self._accent_icons.append((self._user_btn, "user", 18))
+        self._user_btn.setIconSize(QSize(18, 18))
+        self._user_btn.setFont(_font(8, QFont.Weight.Bold))
+        self._user_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._user_btn.setToolTip("Customise the assistant")
+        self._user_btn.setStyleSheet(_ghost_style(radius=19))
+        self._user_btn.clicked.connect(self._open_customize)
+        self._set_user_label(_read_full_config().get("user_name") or "")
+        right.addWidget(self._user_btn)
+        grid.addLayout(right, 0, 2, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        return w
+
+    def _set_user_label(self, user_name: str) -> None:
+        name = (user_name or "").strip()
+        self._user_btn.setText(f"  {name}  ·  Operator" if name else "  Operator")
+
+    def _build_footer(self) -> QWidget:
+        """The machine on the left, TALK in the middle, STOP and the
+        briefing on the right."""
+        w = QWidget()
+        w.setObjectName("Footer")
+        w.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        w.setFixedHeight(_FOOTER_H)
+        w.setStyleSheet(f"QWidget#Footer {{ background: {C.DARK}; "
+                        f"border-top: 1px solid {C.BORDER}; }}")
+        grid = QGridLayout(w)
+        grid.setContentsMargins(16, 0, 16, 0)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(2, 1)
+
+        left = QHBoxLayout()
+        left.setSpacing(8)
+        os_name = {"Windows": "Windows", "Darwin": "macOS", "Linux": "Linux"}.get(_OS, _OS)
+        chips = (("monitor", os_name, "SYSTEM"), ("clock", "--", "UPTIME"),
+                 ("wifi", "--", "NETWORK"))
+        made = []
+        for icon, value, caption in chips:
+            chip = Tile(icon, value, caption, "PRI")
+            chip.setFixedSize(150, 44)
+            chip.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            left.addWidget(chip)
+            made.append(chip)
+        _os_chip, self._chip_up, self._chip_net = made
+        left.addStretch()
+        grid.addLayout(left, 0, 0)
+
+        self._talk_btn = TalkButton(lambda: self.hud._amp_disp)
+        self._talk_btn.title = f"TALK TO {self._assistant_name.upper()}"
+        self._talk_btn.setToolTip("Turn the microphone on or off  ·  F4")
+        self._talk_btn.clicked.connect(self._toggle_mute)
+        grid.addWidget(self._talk_btn, 0, 1, Qt.AlignmentFlag.AlignCenter)
+
+        right = QHBoxLayout()
+        right.setSpacing(8)
+        right.addStretch()
+        brief = QPushButton("  Briefing")
+        brief.setFixedHeight(38)
+        brief.setFont(_font(8, QFont.Weight.Bold))
+        brief.setIcon(_line_icon("play", C.PRI, 14))
+        self._accent_icons.append((brief, "play", 14))
+        brief.setCursor(Qt.CursorShape.PointingHandCursor)
+        brief.setToolTip("The assistant greets you with the time, your memory and the news")
+        brief.setStyleSheet(_ghost_style())
+        brief.clicked.connect(self._ask_briefing)
+        right.addWidget(brief)
+        grid.addLayout(right, 0, 2)
+        return w
+
+    def _build_dashboard(self, stage: QWidget) -> QWidget:
+        """The cards round the core: what the assistant is and does on the
+        first row, its agents and tasks on the second, the machine, the
+        memory and the AI engines on the third."""
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(12)
+
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        self._core_card = self._build_core_card()
+        top.addWidget(self._core_card)
+        stage_card = Card(pad=6)
+        stage_card.body.addWidget(stage)
+        top.addWidget(stage_card, stretch=1)
+        lay.addLayout(top, stretch=1)
+
+        self._row_mid = QWidget()
+        mid = QHBoxLayout(self._row_mid)
+        mid.setContentsMargins(0, 0, 0, 0)
+        mid.setSpacing(12)
+        mid.addWidget(self._build_agents_card(), stretch=4)
+        mid.addWidget(self._build_timeline_card(), stretch=3)
+        mid.addWidget(self._build_quick_card(), stretch=3)
+        self._row_mid.setFixedHeight(172)
+        lay.addWidget(self._row_mid)
+
+        self._row_low = QWidget()
+        low = QHBoxLayout(self._row_low)
+        low.setContentsMargins(0, 0, 0, 0)
+        low.setSpacing(12)
+        low.addWidget(self._build_system_card(), stretch=3)
+        low.addWidget(self._build_memory_card(), stretch=3)
+        low.addWidget(self._build_llm_card(), stretch=4)
+        self._row_low.setFixedHeight(184)
+        lay.addWidget(self._row_low)
+        return w
+
+    def _build_core_card(self) -> Card:
+        card = Card("AI Core overview")
+        card.setFixedWidth(258)
+        self._tile_engine = Tile("chip", "AI Engine", "…")
+        self._tile_engine.clicked.connect(self._open_claude_panel)
+        self._tile_memory = Tile("database", "Memory", "…", C.PURPLE)
+        self._tile_memory.clicked.connect(self._open_memory_panel)
+        self._tile_voice = Tile("mic", "Voice", "…", C.GREEN)
+        self._tile_voice.clicked.connect(self._toggle_mute)
+        self._tile_wake = Tile("bell", "Wake word", "…", C.TEXT_DIM)
+        self._tile_wake.clicked.connect(self._toggle_menu_from_tile)
+        self._tile_tasks = Tile("tasks", "Tasks", "Idle", C.TEXT_MED)
+        self._tile_tasks.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._tile_system = Tile("shield", "System", "…", C.GREEN)
+        self._tile_system.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        for t in (self._tile_engine, self._tile_memory, self._tile_voice,
+                  self._tile_wake, self._tile_tasks, self._tile_system):
+            card.body.addWidget(t)
+        card.body.addStretch()
+        return card
+
+    def _build_agents_card(self) -> Card:
+        card = Card("Active agents")
+        card.add_link("View all  ›", self._show_agents)
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        self._agent_tiles = []
+        for i in range(4):
+            t = Tile("robot", "", "", C.TEXT_DIM)
+            t.clicked.connect(self._show_agents)
+            grid.addWidget(t, i // 2, i % 2)
+            self._agent_tiles.append(t)
+        card.body.addLayout(grid)
+        card.body.addStretch()
+        self._agents_card = card
+        return card
+
+    def _build_timeline_card(self) -> Card:
+        card = Card("Mission timeline")
+        self._timeline_count = card.add_link("Today")
+        self._timeline_count.setEnabled(False)
+        self._timeline = TimelineView()
+        card.body.addWidget(self._timeline, stretch=1)
+        return card
+
+    def _build_quick_card(self) -> Card:
+        card = Card("Quick commands")
+
+        def cmd(icon: str, text: str, tip: str, slot) -> None:
+            b = QPushButton(f"  {text}")
+            b.setFixedHeight(28)
+            b.setFont(_font(8))
+            b.setIcon(_line_icon(icon, C.PRI, 15))
+            self._accent_icons.append((b, icon, 15))
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setToolTip(tip)
+            b.setStyleSheet(_ghost_style())
+            b.clicked.connect(slot)
+            card.body.addWidget(b)
+
+        cmd("folder", "New project", "Direction Projet: one brief, the whole file",
+            self._open_direction)
+        cmd("doc", "Briefing", "The assistant greets you with the time and the news",
+            self._ask_briefing)
+        cmd("compress", "Compact conversation",
+            "/compact — summarise the conversation and start lighter", self._ask_compact)
+        cmd("phone", "Remote control", "Use the assistant from your phone", self._open_remote)
+        card.body.addStretch()
+        return card
+
+    def _build_system_card(self) -> Card:
+        card = Card("System monitor")
+        rings = QHBoxLayout()
+        rings.setSpacing(6)
+        self._ring_cpu = RingGauge("CPU")
+        self._ring_mem = RingGauge("RAM")
+        self._ring_disk = RingGauge("DISK")
+        for ring in (self._ring_cpu, self._ring_mem, self._ring_disk):
+            rings.addWidget(ring)
+        card.body.addLayout(rings, stretch=1)
+        self._sys_extra = _text_label(7, C.TEXT_DIM)
+        self._sys_extra.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        card.body.addWidget(self._sys_extra)
+        return card
+
+    def _build_memory_card(self) -> Card:
+        card = Card("Memory insights")
+        card.add_link("Open  ›", self._open_memory_panel)
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        self._constellation = Constellation()
+        row.addWidget(self._constellation, stretch=1)
+        figures = QVBoxLayout()
+        figures.setSpacing(0)
+        self._mem_figures = {}
+        for key, caption in (("facts", "Facts"), ("tokens", "Tokens today"),
+                             ("tasks", "Tasks this session")):
+            cap = _text_label(7, C.TEXT_DIM, caption)
+            val = _caps(13, C.WHITE, spacing=0.5)
+            val.setText("--")
+            figures.addWidget(cap)
+            figures.addWidget(val)
+            figures.addSpacing(2)
+            self._mem_figures[key] = val
+        figures.addStretch()
+        row.addLayout(figures)
+        card.body.addLayout(row, stretch=1)
+        return card
+
+    def _build_llm_card(self) -> Card:
+        card = Card("LLM status")
+        self._llm_count = _caps(7, C.GREEN, spacing=1.2)
+        card.head.addWidget(self._llm_count)
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        self._llm_tiles = {
+            "gemini": Tile("wave", "Gemini", "…"),
+            "claude": Tile("spark", "Claude", "…"),
+            "gateway": Tile("wifi", "Gateway", "…"),
+            "images": Tile("sliders", "Images", "…"),
+        }
+        self._llm_tiles["gemini"].setToolTip("Gemini Live: the voice, and the fallback for text")
+        self._llm_tiles["claude"].setToolTip("Claude Code: text calls, projects and agents")
+        self._llm_tiles["gateway"].setToolTip("A free LLM gateway for the fast text calls")
+        self._llm_tiles["images"].setToolTip("Pollinations: image generation")
+        for i, t in enumerate(self._llm_tiles.values()):
+            t.clicked.connect(self._open_claude_panel)
+            grid.addWidget(t, i // 2, i % 2)
+        card.body.addLayout(grid)
+        card.body.addStretch()
+        return card
+
     def _tick_clock(self):
-        self._clock_lbl.setText(time.strftime("%H:%M"))
-        self._date_lbl.setText(time.strftime("%a %d %b %Y").upper())
+        self._clock_lbl.setText(time.strftime("%H:%M:%S"))
+        self._date_lbl.setText(time.strftime("%A %d %B %Y").capitalize())
+
+    # ── Dashboard data ───────────────────────────────────────────────────────
+
+    def _sync_live(self) -> None:
+        """Every 200 ms: the state on the status pill, the voice card and the
+        TALK button, repainted only when it changed."""
+        label, colour = self.hud._status()
+        key = (label, colour, self._muted)
+        if key == self._live_key:
+            return
+        self._live_key = key
+        word, word_col = {
+            "MUTED": ("MIC OFF", C.MUTED_C), "CONNECTING": ("CONNECTING", C.ACC2),
+            "INITIALISING": ("STARTING", C.ACC2), "SLEEPING": ("STANDBY", C.TEXT_MED),
+        }.get(label, ("ONLINE", C.GREEN))
+        self._status_word.setText(word)
+        self._status_word.setStyleSheet(f"color: {word_col}; background: transparent;")
+        self._status_dot.setStyleSheet(f"color: {word_col}; background: transparent;")
+        sub = {"LISTENING": "I am listening…", "SPEAKING": "Speaking…",
+               "WORKING": "Working on it…", "MUTED": "Microphone off — click to talk",
+               "CONNECTING": "Connecting…", "SLEEPING": "Asleep — say the wake word"
+               }.get(label, label.capitalize())
+        self._talk_btn.sub = sub
+        self._talk_btn.colour = colour
+        self._voice_state.setText(sub)
+        self._voice_state.setStyleSheet(f"color: {colour}; background: transparent;")
+        self._mic_big.muted = self._muted
+        self._mic_big.update()
+        self._mic_hint.setText("Tap to speak  ·  F4" if self._muted else "Tap to mute  ·  F4")
+        # The voice tile says what the microphone and the speaker do, whatever
+        # task runs meanwhile.
+        voice = (("Muted", C.MUTED_C) if self._muted else
+                 ("Speaking", "PRI") if self.hud.speaking else
+                 {"LISTENING": ("Listening", C.GREEN), "SLEEPING": ("Asleep", C.TEXT_MED),
+                  "CONNECTING": ("Connecting…", C.ACC2)}
+                 .get(self.hud.state, (self.hud.state.capitalize(), C.TEXT_MED)))
+        self._tile_voice.set(status=voice[0], colour=voice[1])
+        # The wake word: installed and switched on are read by
+        # _refresh_wake_btns (never here: the first check imports the engine,
+        # two seconds); awake or asleep is the state itself.
+        st = self._wake_cache
+        if st is None:
+            self._tile_wake.set(status="…", colour=C.TEXT_DIM)
+        elif not st["ready"]:
+            self._tile_wake.set(status="Not installed", colour=C.TEXT_DIM)
+        elif st["enabled"]:
+            self._tile_wake.set(status="On — asleep" if label == "SLEEPING" else "On — awake",
+                                colour=C.TEXT_MED if label == "SLEEPING" else C.GREEN)
+        else:
+            self._tile_wake.set(status="Off", colour=C.TEXT_DIM)
+        gem = self._llm_tiles["gemini"]
+        if self._slow.get("gemini") is False:
+            gem.set(status="No API key", colour=C.RED)
+        elif label in ("CONNECTING", "INITIALISING"):
+            gem.set(status="Connecting…", colour=C.ACC2)
+        else:
+            gem.set(status="Live · voice", colour=C.GREEN)
+
+    def _refresh_slow(self) -> None:
+        """Reads the slow figures in a thread; _apply_slow paints them."""
+        def work():
+            try:
+                self._slow_sig.emit(self._gather_slow())
+            except Exception as e:                 # noqa: BLE001 — a card stays as it was
+                print(f"[UI] dashboard refresh failed: {e}")
+        threading.Thread(target=work, daemon=True, name="dashboard-slow").start()
+
+    @staticmethod
+    def _gather_slow() -> dict:
+        """Memory fields, engines and keys, the specialists, today's tokens
+        and the disk: file reads, kept off the UI thread."""
+        out: dict = {}
+        cfg = _read_full_config()
+        out["engine"] = (cfg.get("ai_engine") or "claude").lower()
+        out["gemini"] = bool(cfg.get("gemini_api_key"))
+        out["images"] = bool(cfg.get("pollinations_api_key"))
+        out["gateway"] = bool(str(cfg.get("gateway_url") or "").strip())
+        try:
+            from memory.memory_manager import list_fields
+            out["fields"] = [(f["key"], int(f["count"])) for f in list_fields()]
+        except Exception:
+            out["fields"] = []
+        try:
+            from core import claude
+            out["claude"] = bool(claude.binary())
+            out["claude_cool"] = bool(claude.cooling())
+        except Exception:
+            out["claude"], out["claude_cool"] = False, False
+        try:
+            from core import usage
+            today = usage.day()
+            out["tokens"] = sum(int(e.get("in", 0)) + int(e.get("out", 0)) for e in today.values())
+        except Exception:
+            out["tokens"] = None
+        try:
+            from core import spaces
+            out["spaces"] = [(s.id, s.title, len(s.skills)) for s in spaces.all_spaces()]
+        except Exception:
+            out["spaces"] = []
+        try:
+            out["disk"] = psutil.disk_usage(str(Path.home())).percent
+        except Exception:
+            out["disk"] = None
+        return out
+
+    def _apply_slow(self, data: dict) -> None:
+        self._slow = data or {}
+        d = self._slow
+        fields = d.get("fields") or []
+        facts = sum(c for _k, c in fields)
+        self._constellation.set_fields(fields)
+        self._mem_figures["facts"].setText(str(facts))
+        tok = d.get("tokens")
+        self._mem_figures["tokens"].setText(
+            "--" if tok is None else f"{tok / 1000:.1f}k" if tok >= 1000 else str(tok))
+        self._tile_memory.set(status=f"{facts} facts · {len(fields)} fields", colour=C.PURPLE)
+        self._mem_btn.setToolTip(f"What the assistant remembers — {facts} facts")
+
+        claude_on = d.get("engine") != "gemini"
+        self._tile_engine.set(status="Gemini Live + Claude" if claude_on else "Gemini only",
+                              colour="PRI")
+        cl = self._llm_tiles["claude"]
+        if not d.get("claude"):
+            cl.set(status="Not installed", colour=C.TEXT_DIM)
+        elif d.get("claude_cool"):
+            cl.set(status="Cooling down", colour=C.ACC2)
+        elif claude_on:
+            cl.set(status="Active", colour=C.GREEN)
+        else:
+            cl.set(status="Standby", colour=C.ACC2)
+        self._llm_tiles["gateway"].set(
+            status="Linked" if d.get("gateway") else "Not linked",
+            colour=C.GREEN if d.get("gateway") else C.TEXT_DIM)
+        self._llm_tiles["images"].set(
+            status="Pollinations" if d.get("images") else "Not linked",
+            colour=C.GREEN if d.get("images") else C.TEXT_DIM)
+        self._live_key = None                       # repaint Gemini's tile too
+        self._sync_live()
+        linked = sum(1 for t in self._llm_tiles.values() if t.colour == C.GREEN)
+        self._llm_count.setText(f"{linked} CONNECTED")
+
+        if self.get_plugins:
+            try:
+                plugins = self.get_plugins() or []
+                on = sum(1 for p in plugins if p.get("enabled", True))
+                self._plug_btn.setToolTip(f"Turn plugins on or off — {on} of {len(plugins)} on")
+            except Exception:
+                pass
+        disk = d.get("disk")
+        if disk is not None:
+            self._ring_disk.set_value(disk, f"{disk:.0f}%")
+        self._refresh_tasks()
+
+    # Icons for the specialists of skill_spaces/, by id; the robot otherwise.
+    _SPACE_ICONS = {"cyber": "shield", "legal": "doc", "data": "database",
+                    "database": "database", "network": "wifi", "infra": "monitor",
+                    "web": "monitor", "design": "sliders", "devops": "gear",
+                    "cloud": "spark", "programming": "chip", "ml": "chip",
+                    "ai-agents": "robot", "qa": "tasks", "mobile": "phone",
+                    "desktop": "monitor", "architecture": "blocks"}
+
+    def _refresh_tasks(self) -> None:
+        """The agents card and the timeline, from the task bar: what runs
+        now first, then the specialists waiting for a mission."""
+        running = self._task_bar.running()
+        self._tile_tasks.set(status=f"{len(running)} running" if running else "Idle",
+                             colour=C.ACC2 if running else C.TEXT_MED)
+        tiles = iter(self._agent_tiles)
+        for (label, secs), tile in zip(running, tiles):
+            # "WEB SEARCH — météo Bordeaux": the tool names the tile.
+            name = label.split(" — ")[0].strip().capitalize()
+            tile.set(icon="robot", title=name, status=f"Active · {secs:.0f}s",
+                     colour=C.GREEN, active=True)
+        spaces = sorted(self._slow.get("spaces") or [], key=lambda s: -s[2])
+        used = min(len(running), len(self._agent_tiles))
+        for (sid, title, n), tile in zip(spaces, self._agent_tiles[used:]):
+            tile.set(icon=self._SPACE_ICONS.get(sid, "robot"), title=title,
+                     status=f"Standby · {n} skill{'s' if n != 1 else ''}",
+                     colour=C.ACC2, active=False)
+        shown = used + min(len(spaces), len(self._agent_tiles) - used)
+        for tile in self._agent_tiles[shown:]:
+            tile.set(icon="robot", title="—", status="", colour=C.TEXT_DIM, active=False)
+
+        history = self._task_bar.history
+        self._timeline.set_rows(list(reversed(history[-4:])))
+        self._timeline_count.setText(f"Today · {len(history)}")
+        self._mem_figures["tasks"].setText(str(len(history)))
+
+    def _tick_tasks(self) -> None:
+        """Four times a second: the meters of the agents at work; each
+        second while a task runs, its clock on the cards."""
+        if not self._row_mid.isVisible() or self.isMinimized():
+            return
+        self._tasks_n = (self._tasks_n + 1) % 4
+        if self._tasks_n == 0 and self._task_bar.busy:
+            self._refresh_tasks()
+        for tile in self._agent_tiles:
+            tile.advance(0.25)
+
+    def _show_agents(self) -> None:
+        """The specialists of skill_spaces/, in the panel under the core.
+        Read afresh (a few small files): a click before the first dashboard
+        refresh must not say there are none."""
+        try:
+            from core import spaces as _spaces
+            spaces = [(s.id, s.title, len(s.skills)) for s in _spaces.all_spaces()]
+        except Exception:
+            spaces = self._slow.get("spaces") or []
+        if not spaces:
+            self._show_content("Agents", "No specialist found in skill_spaces/.")
+            return
+        lines = [f"{title}  —  {n} skill{'s' if n != 1 else ''}  ({sid})"
+                 for sid, title, n in sorted(spaces, key=lambda s: s[1].lower())]
+        self._show_content("Agents — specialists",
+                           "Ask for a team (« monte une équipe pour… ») or one specialist "
+                           "(« demande à l'agent réseau… »).\n\n" + "\n".join(lines))
+
+    def _toggle_focus(self) -> None:
+        """FOCUS MODE: the core and the conversation, the cards put away."""
+        self._focus = self._focus_btn.isChecked()
+        self._apply_responsive()
+
+    def _apply_responsive(self) -> None:
+        """What fits: the sidebar's names, the overview, the two lower rows
+        of cards. On a small window the lower rows go first, the conversation
+        and the core always stay."""
+        if not hasattr(self, "_row_low"):
+            return
+        W, H = self.width(), self.height()
+        compact = W < 1360
+        if compact != self._side_compact:
+            self._set_side_compact(compact)
+        self._core_card.setVisible(not self._focus and W >= 1240)
+        self._row_mid.setVisible(not self._focus and H >= 700)
+        self._row_low.setVisible(not self._focus and H >= 840)
+
+    def _toggle_menu_from_tile(self) -> None:
+        self._menu_btn.setChecked(not self._menu_btn.isChecked())
+        self._toggle_menu(self._menu_btn.isChecked())
+
+    def _ask_briefing(self) -> None:
+        if self.on_briefing:
+            self.on_briefing()
+        else:
+            self._log.append_log("SYS: Briefing unavailable — the assistant is not connected yet.")
+
+    def _ask_compact(self) -> None:
+        if self.on_compact:
+            self._log.append_log("You: /compact")
+            self.on_compact()
+        else:
+            self._log.append_log("SYS: /compact unavailable — the assistant is not connected yet.")
 
     def _build_right_panel(self) -> QWidget:
         """The conversation: what was said, what is attached, and one bar to
         write, attach a file or mute the microphone."""
-        w = QWidget()
-        w.setObjectName("RightPanel")
+        w = Card("Conversation", pad=16)
         w.setFixedWidth(_RIGHT_W)
-        w.setStyleSheet(f"QWidget#RightPanel {{ background: {C.DARK}; "
-                        f"border-left: 1px solid {C.BORDER}; }}")
-        lay = QVBoxLayout(w)
-        lay.setContentsMargins(24, 22, 24, 20)
+        live = _caps(7, C.GREEN, spacing=1.2)
+        live.setText("● LIVE")
+        w.head.addWidget(live)
+        lay = w.body
         lay.setSpacing(10)
 
-        lay.addWidget(_section_label("CONVERSATION"))
         self._log = LogWidget()
         lay.addWidget(self._log, stretch=1)
 
@@ -5964,10 +7277,9 @@ class MainWindow(QMainWindow):
         return w
 
     def _build_menu(self) -> QWidget:
-        """Everything that is not talking to the assistant, in one side menu
-        behind MENU, from the most used to the least: the everyday switches,
-        the assistant itself, setting the app up, then the machine's figures.
-        It replaces two drawers and the system column."""
+        """The settings, behind the gear of the top bar: the everyday
+        switches, then setting the app up. The assistant's own panels are in
+        the navigation column and the machine's figures on the dashboard."""
         w = _HudOverlay(self.centralWidget())
         w.setObjectName("Menu")
         w.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -6025,45 +7337,11 @@ class MainWindow(QMainWindow):
         row("FULLSCREEN  ·  F11", self._toggle_fullscreen)
         self._refresh_talk_btns()
 
-        section("ASSISTANT")
-        row("CUSTOMISE ASSISTANT", self._open_customize)
-        row("AUDIO DEVICES", self._open_audio_devices)
-        row("MEMORY", self._open_memory_panel)
-        row("CLAUDE", self._open_claude_panel)
-
         section("SETUP")
-        row("REMOTE CONTROL", self._open_remote, primary=True)
         self._autostart_btn = row("AUTO-START: OFF", self._toggle_autostart,
                                   state=False, closes=False)
         row("CREATE DESKTOP SHORTCUT", self._create_desktop_shortcut)
-        row("PLUGINS", self._open_plugin_manager)
         row("PLUGIN SETTINGS", self._open_plugin_settings)
-
-        section("SYSTEM")
-        lay.addSpacing(6)
-        self._bar_cpu = MetricBar("CPU", C.PRI)
-        self._bar_mem = MetricBar("MEMORY", C.PRI)
-        self._bar_net = MetricBar("NETWORK", C.PRI)
-        self._bar_gpu = MetricBar("GPU", C.PRI)
-        self._bar_tmp = MetricBar("TEMP", C.PRI)
-        for bar in (self._bar_cpu, self._bar_mem, self._bar_net,
-                    self._bar_gpu, self._bar_tmp):
-            lay.addWidget(bar)
-            lay.addSpacing(6)
-
-        def _info(text: str) -> QLabel:
-            lbl = QLabel(text)
-            lbl.setFont(_font(8))
-            lbl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
-            lay.addWidget(lbl)
-            lay.addSpacing(3)
-            return lbl
-
-        lay.addSpacing(6)
-        self._uptime_lbl = _info("UP  --:--")
-        self._proc_lbl = _info("PROC  --")
-        os_name = {"Windows": "Windows", "Darwin": "macOS", "Linux": "Linux"}.get(_OS, _OS)
-        _info(f"OS  {os_name}")
 
         lay.addStretch()
         lay.addSpacing(28)
@@ -6073,7 +7351,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(keys)
         lay.addSpacing(6)
         credit = QLabel(f"{APP_VERSION.title()} — by FatihMakes")
-        credit.setFont(_serif(10, QFont.Weight.Normal, italic=True))
+        credit.setFont(_display(10, QFont.Weight.Medium))
         credit.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
         lay.addWidget(credit)
 
@@ -6115,11 +7393,11 @@ class MainWindow(QMainWindow):
             self._menu_btn.setChecked(False)
 
     def _position_menu(self):
-        """The menu slides over the conversation, from the header down."""
+        """The menu slides over the conversation, between the two bars."""
         if hasattr(self, "_menu"):
             cw = self.centralWidget()
             self._menu.setGeometry(cw.width() - _MENU_W, _HEADER_H,
-                                   _MENU_W, cw.height() - _HEADER_H)
+                                   _MENU_W, cw.height() - _HEADER_H - _FOOTER_H)
 
     # ── Direction Projet ─────────────────────────────────────────────────────
 
@@ -6143,24 +7421,25 @@ class MainWindow(QMainWindow):
             self._mode_stack.addWidget(self._direction_page)
         self._direction_page.player = self.player
         self._mode_stack.setCurrentWidget(self._direction_page)
-        self._sub_saved = self._sub_lbl.text()
-        self._sub_lbl.setText("Direction Projet")
+        self._sub_lbl.setText("DIRECTION PROJET")
         self._dir_btn.setChecked(True)
+        self._home_btn.setChecked(False)
 
     def _close_direction(self):
         self._mode_stack.setCurrentIndex(0)
-        if getattr(self, "_sub_saved", ""):
-            self._sub_lbl.setText(self._sub_saved)
+        self._sub_lbl.setText("COMMAND CENTER")
         self._dir_btn.setChecked(False)
+        self._home_btn.setChecked(True)
 
     def _build_command_bar(self) -> QWidget:
-        """One field to talk to the assistant, as a luxury site has one search
-        field: attach a file, write, mute the microphone, send."""
+        """One field to talk to the assistant: attach a file, write, mute the
+        microphone, send."""
         bar = QWidget()
         bar.setObjectName("CmdBar")
+        bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         bar.setFixedHeight(46)
         bar.setStyleSheet(f"QWidget#CmdBar {{ background: {C.INPUT}; "
-                          f"border: 1px solid {C.BORDER_B}; border-radius: 2px; }}")
+                          f"border: 1px solid {C.PRI_DIM}; border-radius: 8px; }}")
         row = QHBoxLayout(bar)
         row.setContentsMargins(4, 4, 4, 4)
         row.setSpacing(2)
@@ -6173,7 +7452,7 @@ class MainWindow(QMainWindow):
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setToolTip(tip)
             b.setStyleSheet(f"QPushButton {{ background: transparent; border: none; "
-                            f"border-radius: 2px; }}"
+                            f"border-radius: 6px; }}"
                             f"QPushButton:hover {{ background: {C.PRI_GHO}; }}")
             return b
 
@@ -6200,7 +7479,7 @@ class MainWindow(QMainWindow):
         self._style_mute_btn()
         row.addWidget(self._mute_btn)
 
-        # The one filled button on the page, like a shop's "add to bag".
+        # The one filled button of the conversation.
         send = QPushButton()
         send.setIcon(_line_icon("send", C.BG))
         send.setIconSize(QSize(18, 18))
@@ -6209,10 +7488,10 @@ class MainWindow(QMainWindow):
         send.setToolTip("Send — Enter")
         send.setStyleSheet(f"""
             QPushButton {{
-                background: {C.WHITE}; color: {C.BG};
-                border: 1px solid {C.WHITE}; border-radius: 2px;
+                background: {C.PRI}; color: {C.BG};
+                border: 1px solid {C.PRI}; border-radius: 6px;
             }}
-            QPushButton:hover {{ background: {C.PRI}; border: 1px solid {C.PRI}; }}
+            QPushButton:hover {{ background: {C.WHITE}; border: 1px solid {C.WHITE}; }}
         """)
         send.clicked.connect(self._send)
         row.addWidget(send)
@@ -6241,7 +7520,7 @@ class MainWindow(QMainWindow):
         hdr = QHBoxLayout(); hdr.setSpacing(6)
 
         self._content_title_lbl = QLabel("BRIEFING")
-        self._content_title_lbl.setFont(_serif(14, QFont.Weight.Medium))
+        self._content_title_lbl.setFont(_display(14))
         self._content_title_lbl.setStyleSheet(
             f"color: {C.WHITE}; background: transparent;"
         )
@@ -6445,7 +7724,7 @@ class MainWindow(QMainWindow):
 
         hdr = QHBoxLayout(); hdr.setSpacing(6)
         self._quiz_title_lbl = QLabel("QUIZ")
-        self._quiz_title_lbl.setFont(_serif(14, QFont.Weight.Medium))
+        self._quiz_title_lbl.setFont(_display(14))
         self._quiz_title_lbl.setStyleSheet(
             f"color: {C.WHITE}; background: transparent;")
         hdr.addWidget(self._quiz_title_lbl)
@@ -6876,6 +8155,8 @@ class MainWindow(QMainWindow):
         if not hasattr(self, '_wake_btn'):
             return
         st = self._wake_state()
+        self._wake_cache = st              # the dashboard's wake-word tile reads it
+        self._live_key = None
         _on, _off = _row_style(True), _row_style(False)
         self._wake_btn.setEnabled(True)
         if not st["ready"]:
@@ -7049,6 +8330,21 @@ class MainWindow(QMainWindow):
         old = current_palette()
         if apply_ui_accent(hex_color):
             retheme_all_widgets(old, current_palette())
+            self._recolour_accent()
+
+    def _recolour_accent(self) -> None:
+        """The icons and the clock's glow drawn in the accent, after the
+        colour picker moved it; stylesheets follow retheme_all_widgets and
+        painted widgets read C on their next frame."""
+        for widget, icon, size in self._accent_icons:
+            if isinstance(widget, QLabel):
+                widget.setPixmap(_icon_pixmap(icon, C.PRI, size))
+            else:
+                widget.setIcon(_line_icon(icon, C.PRI, size))
+        glow = self._clock_lbl.graphicsEffect()
+        if glow is not None:
+            glow.setColor(qcol(C.PRI, 170))
+        self._live_key = None
 
     def _apply_name_update(self, name: str, user_name: str, ui_color: str = "",
                            voice: str = ""):
@@ -7057,10 +8353,9 @@ class MainWindow(QMainWindow):
         display = self._assistant_name.upper()
         self.setWindowTitle(f"{display} — {APP_VERSION}")
         self._title_lbl.setText(display)
-        if display in ("JARVIS", "J.A.R.V.I.S"):
-            self._sub_lbl.setText("Just A Rather Very Intelligent System")
-        else:
-            self._sub_lbl.setText("Personal AI Assistant")
+        self._talk_btn.title = f"TALK TO {display}"
+        self._talk_btn.update()
+        self._set_user_label(user_name)
         self._log._ai_name_lc = self._assistant_name.lower()
         self.hud._assistant_name = display
 
@@ -7070,6 +8365,7 @@ class MainWindow(QMainWindow):
             if apply_ui_accent(ui_color):
                 # Live-paint the whole interface (panels, buttons, borders, HUD)
                 retheme_all_widgets(old, current_palette())
+                self._recolour_accent()
                 color_changed = old["PRI"] != C.PRI
 
         # Voice change → persist and, if it actually changed, rebuild the Live
@@ -7263,7 +8559,7 @@ class MainWindow(QMainWindow):
         pw = ClipboardPanel._W
         ph = self._clipboard_panel.sizeHint().height() or ClipboardPanel._H
         x = (cw.width() - pw) // 2
-        y = cw.height() - ph - 6
+        y = cw.height() - _FOOTER_H - ph - 6
         self._clipboard_panel.setGeometry(x, y, pw, ph)
         self._clipboard_panel.raise_()
 
@@ -7307,9 +8603,11 @@ class MainWindow(QMainWindow):
                                   else "Microphone on — click or F4 to mute")
         self._mute_btn.setStyleSheet(f"""
             QPushButton {{ background: {C.BAD_BG if muted else 'transparent'};
-                border: none; border-radius: 2px; }}
+                border: none; border-radius: 6px; }}
             QPushButton:hover {{ background: {C.BAD_BG_H if muted else C.PRI_GHO}; }}
         """)
+        # The voice card and the TALK button follow on the next _sync_live.
+        self._live_key = None
 
     # ── « Écoute le cours » ──────────────────────────────────────────────────
     # The Live microphone is muted while a lecture is heard: the Live model
@@ -7317,19 +8615,24 @@ class MainWindow(QMainWindow):
     # of it. The chat stays open. The previous mute state comes back after.
 
     def _style_lecture_btn(self, on: bool):
-        """A word in the header; while a lecture is heard it turns garnet,
-        stays underlined and shows the time (see _tick_lecture)."""
+        """A line of the navigation column; while a lecture is heard it turns
+        red, framed, and shows the time (see _tick_lecture)."""
+        compact = self._side_compact
         if on:
             self._lecture_btn.setToolTip("Arrêter l'écoute et faire la synthèse PDF")
+            self._lecture_btn.setIcon(_line_icon("headset", C.RED))
             self._lecture_btn.setStyleSheet(
-                _nav_style(C.RED, C.RED).replace(
-                    "border-bottom: 1px solid transparent", f"border-bottom: 1px solid {C.RED}"))
+                _side_style(C.RED, compact).replace(
+                    "border: 1px solid transparent", f"border: 1px solid {C.RED}"))
+            if compact:
+                self._lecture_btn.setText("")
             return
-        self._lecture_btn.setText("ÉCOUTE LE COURS")
+        self._lecture_btn.setText("" if compact else "Écoute le cours")
+        self._lecture_btn.setIcon(_line_icon("headset", C.TEXT_MED))
         self._lecture_btn.setToolTip("Jarvis écoute le cours en fond et, à l'arrêt, Gemini en "
                                      "fait une synthèse PDF — seule la synthèse est gardée, ni "
                                      "l'audio ni la transcription")
-        self._lecture_btn.setStyleSheet(_nav_style())
+        self._lecture_btn.setStyleSheet(_side_style(compact=compact))
 
     def _toggle_lecture(self):
         if self._lecture is None:
@@ -7368,7 +8671,8 @@ class MainWindow(QMainWindow):
         lec = self._lecture
         if lec is None:
             return
-        self._lecture_btn.setText(f"ARRÊTER L'ÉCOUTE · {_clock(lec.elapsed())}")
+        self._lecture_btn.setText("" if self._side_compact
+                                  else f"Arrêter l'écoute · {_clock(lec.elapsed())}")
         quiet = lec.quiet_for()
         if quiet > 60:
             text, colour = (f"⚠ Micro silencieux depuis {int(quiet)} s — vérifie le micro "
@@ -7556,6 +8860,14 @@ class JarvisUI:
     @on_compact.setter
     def on_compact(self, cb):
         self._win.on_compact = cb
+
+    @property
+    def on_briefing(self):
+        return self._win.on_briefing
+
+    @on_briefing.setter
+    def on_briefing(self, cb):
+        self._win.on_briefing = cb
 
     def ask_compact(self, since: int) -> None:
         """Thread-safe: ask whether to /compact. core/usage calls it from

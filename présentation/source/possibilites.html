@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <title>Jarvis — Tout ce qu'il sait faire</title>
+  <!--
+    Source du PDF « Jarvis-possibilites.pdf ».
+    Régénérer depuis la racine du projet :
+        .venv/bin/python présentation/source/build.py possibilites
+    Le contenu suit le code : les outils de actions/*.py (dictionnaires TOOL),
+    ceux déclarés dans main.py, et les pages de la fenêtre (ui.py).
+  -->
+  <style>
+    @font-face { font-family: "Cormorant Garamond"; font-weight: 500;
+                 src: url("../../config/fonts/CormorantGaramond-500.ttf"); }
+    @font-face { font-family: "Cormorant Garamond"; font-weight: 600;
+                 src: url("../../config/fonts/CormorantGaramond-600.ttf"); }
+    @font-face { font-family: "Cormorant Garamond"; font-style: italic; font-weight: 400;
+                 src: url("../../config/fonts/CormorantGaramond-400Italic.ttf"); }
+    @font-face { font-family: "Inter"; font-weight: 400;
+                 src: url("../../config/fonts/Inter-400.ttf"); }
+    @font-face { font-family: "Inter"; font-weight: 500;
+                 src: url("../../config/fonts/Inter-500.ttf"); }
+    @font-face { font-family: "Inter"; font-weight: 600;
+                 src: url("../../config/fonts/Inter-600.ttf"); }
+
+    :root {
+      --ink: #16120e;
+      --text: #2b2620;
+      --muted: #6b6258;
+      --gold: #8b6b30;
+      --gold-light: #c9a96b;
+      --hairline: #e3dacb;
+      --wash: #f6f2ea;
+      --night: #121110;
+      --serif: "Cormorant Garamond", Garamond, Georgia, serif;
+      --sans: Inter, "Segoe UI", Arial, sans-serif;
+    }
+
+    @page { size: A4; margin: 16mm 0 18mm; }
+    @page :first { margin: 0 0 18mm; }   /* the cover band runs to the top edge */
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #ffffff;
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 9.6pt;
+      line-height: 1.5;
+      font-variant-numeric: lining-nums;
+    }
+
+    /* ── Couverture ─────────────────────────────────────────── */
+    .cover {
+      background: var(--night);
+      color: #e6dfd2;
+      display: flex;
+      align-items: center;
+      gap: 8mm;
+      padding: 16mm 18mm 14mm;
+    }
+    .cover .titles { flex: 1; }
+    .cover .kicker {
+      font-size: 7.5pt;
+      font-weight: 600;
+      letter-spacing: 0.22em;
+      color: var(--gold-light);
+      text-transform: uppercase;
+    }
+    .cover h1 {
+      font-family: var(--serif);
+      font-weight: 500;
+      font-size: 50pt;
+      letter-spacing: 0.14em;
+      color: #f7f2e8;
+      line-height: 1.05;
+      margin-top: 5mm;
+    }
+    .cover .subtitle {
+      font-family: var(--serif);
+      font-style: italic;
+      font-size: 19pt;
+      color: var(--gold-light);
+      margin-top: 1mm;
+    }
+    .cover .lede {
+      margin-top: 7mm;
+      max-width: 92mm;
+      color: #b0a697;
+      font-size: 9.4pt;
+    }
+    .cover img { width: 66mm; height: 66mm; }
+
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      border-bottom: 1px solid var(--hairline);
+      margin: 0 18mm;
+    }
+    .figures div { padding: 6mm 0 5mm; }
+    .figures b {
+      display: block;
+      font-family: var(--serif);
+      font-weight: 500;
+      font-size: 26pt;
+      color: var(--ink);
+      line-height: 1;
+    }
+    .figures span {
+      font-size: 7pt;
+      font-weight: 600;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    /* ── Corps ──────────────────────────────────────────────── */
+    main { padding: 0 18mm; }
+    .intro {
+      margin: 7mm 0 2mm;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8mm;
+    }
+    .intro h3, .note h3 {
+      font-size: 7pt;
+      font-weight: 600;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--gold);
+      margin-bottom: 1.5mm;
+    }
+
+    section { margin-top: 9mm; }
+    section > header {
+      display: flex;
+      align-items: baseline;
+      gap: 4mm;
+      border-bottom: 1px solid var(--hairline);
+      padding-bottom: 2mm;
+      break-after: avoid;
+    }
+    section > header .num {
+      font-family: var(--serif);
+      font-size: 13pt;
+      color: var(--gold);
+    }
+    section > header h2 {
+      font-family: var(--serif);
+      font-weight: 600;
+      font-size: 19pt;
+      color: var(--ink);
+      letter-spacing: 0.01em;
+    }
+    section > header p {
+      margin-left: auto;
+      font-family: var(--serif);
+      font-style: italic;
+      font-size: 11pt;
+      color: var(--muted);
+    }
+
+    .items {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      column-gap: 8mm;
+    }
+    .item {
+      padding: 3.2mm 0 3mm;
+      border-bottom: 1px solid var(--hairline);
+      break-inside: avoid;
+    }
+    .item h4 {
+      font-size: 9.6pt;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .item p { color: var(--text); }
+    .item .say {
+      margin-top: 1mm;
+      font-family: var(--serif);
+      font-style: italic;
+      font-size: 10.5pt;
+      color: var(--gold);
+    }
+    .item.wide { grid-column: 1 / -1; }
+
+    .chips { margin-top: 1.5mm; }
+    .chips span {
+      display: inline-block;
+      font-size: 7.4pt;
+      color: var(--muted);
+      border: 1px solid var(--hairline);
+      padding: 0.3mm 1.8mm;
+      margin: 0 1mm 1mm 0;
+      border-radius: 1mm;
+    }
+
+    .flow {
+      display: flex;
+      align-items: center;
+      gap: 2mm;
+      margin: 2mm 0 1mm;
+      font-size: 8pt;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--ink);
+    }
+    .flow span { background: var(--wash); border: 1px solid var(--hairline); padding: 1mm 2.4mm; }
+    .flow i { color: var(--gold); font-style: normal; }
+
+    .note {
+      margin-top: 9mm;
+      background: var(--wash);
+      border-left: 2px solid var(--gold-light);
+      padding: 5mm 6mm;
+      break-inside: avoid;
+    }
+    .note ul { margin-left: 4mm; }
+    .note li { margin-top: 1mm; }
+    .colophon {
+      margin-top: 8mm;
+      font-size: 7.5pt;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+
+  <div class="cover">
+    <div class="titles">
+      <p class="kicker">Projet Ydays M1 · Mark LV</p>
+      <h1>JARVIS</h1>
+      <p class="subtitle">Tout ce qu'il sait faire</p>
+      <p class="lede">
+        Un assistant qui écoute, parle, voit l'écran et pilote l'ordinateur — sous
+        Windows, macOS et Linux. Ce document liste ses possibilités, domaine par
+        domaine, avec des exemples de phrases à lui dire.
+      </p>
+    </div>
+    <img src="cadran.png" alt="Le cadran de Jarvis">
+  </div>
+
+  <div class="figures">
+    <div><b>30</b><span>outils à la voix</span></div>
+    <div><b>17</b><span>espaces d'experts IT</span></div>
+    <div><b>5</b><span>voix au choix</span></div>
+    <div><b>3</b><span>systèmes d'exploitation</span></div>
+  </div>
+
+  <main>
+
+    <div class="intro">
+      <div>
+        <h3>Comment il fonctionne</h3>
+        <p>
+          La voix passe par Gemini Live : Jarvis entend, répond à voix haute et
+          choisit l'outil à lancer. Tout ce qui demande de la réflexion est confié
+          à Claude, par l'abonnement Claude Code de l'utilisateur (aucune clé API
+          payée au jeton), ou à Gemini seul si on le préfère.
+        </p>
+      </div>
+      <div>
+        <h3>Comment lire ce document</h3>
+        <p>
+          Chaque carte décrit une possibilité. Les phrases en italique doré sont des
+          exemples de demandes : on peut les dire ou les écrire, en français ou
+          dans une autre langue. Les travaux longs tournent en arrière-plan et
+          Jarvis prévient quand ils sont finis.
+        </p>
+      </div>
+    </div>
+
+    <!-- 01 ───────────────────────────────────────────────────── -->
+    <section>
+      <header><span class="num">01</span><h2>Parler avec Jarvis</h2><p>La voix d'abord, le clavier quand on veut</p></header>
+      <div class="items">
+        <div class="item">
+          <h4>Conversation vocale en temps réel</h4>
+          <p>Il répond à voix haute dans la langue de l'utilisateur, qu'il détecte et retient. Cinq voix au choix : Charon, Puck, Kore, Fenrir, Aoede.</p>
+        </div>
+        <div class="item">
+          <h4>Écrire au lieu de parler</h4>
+          <p>La barre de message accepte le texte ; voix et clavier se mélangent dans la même conversation.</p>
+        </div>
+        <div class="item">
+          <h4>Mot de réveil « Hey Jarvis »</h4>
+          <p>Détection locale : il dort jusqu'à l'appel, se rendort après 2 minutes de silence et n'envoie aucun son pendant son sommeil.</p>
+        </div>
+        <div class="item">
+          <h4>Parler en maintenant une touche</h4>
+          <p>Push-to-talk : le micro ne s'ouvre que tant que <b>Ctrl + Espace</b> est maintenu.</p>
+        </div>
+        <div class="item">
+          <h4>Couper le micro, l'interrompre</h4>
+          <p><b>F4</b> coupe ou rouvre le micro ; <b>Échap</b> ou STOP l'arrête au milieu d'une phrase ou d'une tâche.</p>
+        </div>
+        <div class="item">
+          <h4>Il ne se répond pas à lui-même</h4>
+          <p>Sa propre voix revenant par les haut-parleurs est reconnue et ignorée, sans couper l'utilisateur.</p>
+        </div>
+        <div class="item">
+          <h4>Des conversations qui durent</h4>
+          <p>Le contexte est compressé au fil de l'eau ; une coupure réseau, un changement de voix ou de micro ne fait pas perdre l'échange.</p>
+        </div>
+        <div class="item">
+          <h4>Il prévient tout de suite</h4>
+          <p>Quand une tâche longue démarre, il le dit en une phrase au lieu de rester muet.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 02 ───────────────────────────────────────────────────── -->
+    <section>
+      <header><span class="num">02</span><h2>Voir et comprendre</h2><p>L'écran, la caméra, les fichiers</p></header>
+      <div class="items">
+        <div class="item">
+          <h4>Regarder l'écran ou la caméra</h4>
+          <p>Il capture l'écran ou la webcam et répond sur ce qu'il voit ; la caméra peut rester affichée en direct dans la fenêtre.</p>
+          <p class="say">« Qu'est-ce qu'il y a sur mon écran ? » · « Regarde la caméra. »</p>
+        </div>
+        <div class="item">
+          <h4>Lire une image donnée</h4>
+          <p>Une photo, un scan, une capture ou un schéma déposé : il le regarde lui-même et répond.</p>
+          <p class="say">« Que dit ce tableau sur la photo ? »</p>
+        </div>
+        <div class="item wide">
+          <h4>Traiter un fichier déposé</h4>
+          <p>Un fichier se joint avec <b>+</b> ou se dépose n'importe où sur la fenêtre. Selon son type :</p>
+          <div class="chips">
+            <span>Image — décrire, OCR vers texte, redimensionner, compresser, convertir</span>
+            <span>PDF — résumer, extraire le texte, convertir en Word</span>
+            <span>Word, texte — résumer, corriger, reformater, traduire, mettre en puces</span>
+            <span>CSV, Excel — analyser, statistiques, filtrer, trier, convertir</span>
+            <span>JSON, XML — valider, formater, analyser, vers CSV</span>
+            <span>Code — expliquer, relire, corriger, optimiser, exécuter, documenter, tester</span>
+            <span>Audio — transcrire, couper, convertir</span>
+            <span>Vidéo — couper, extraire le son ou une image, compresser</span>
+          </div>
+          <p class="say">« Résume ce PDF. » · « Fais les statistiques de ce fichier Excel. »</p>
+        </div>
+        <div class="item">
+          <h4>Presse-papiers intelligent</h4>
+          <p>Après une copie de texte, un petit panneau propose de le traduire, le résumer, l'expliquer ou le corriger.</p>
+        </div>
+        <div class="item">
+          <h4>Lire un document entier</h4>
+          <p>Il ouvre et lit un fichier de l'ordinateur pour répondre à une question sur son contenu.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 03 ───────────────────────────────────────────────────── -->
+    <section>
+      <header><span class="num">03</span><h2>Piloter l'ordinateur</h2><p>Applications, réglages, fichiers, navigateur</p></header>
+      <div class="items">
+        <div class="item">
+          <h4>Ouvrir une application ou un site</h4>
+          <p>N'importe quel programme installé ou n'importe quelle adresse.</p>
+          <p class="say">« Ouvre Spotify. » · « Lance VS Code. »</p>
+        </div>
+        <div class="item">
+          <h4>Réglages du système</h4>
+          <p>Volume, luminosité, mode sombre, fenêtres (plein écran, réduire, ancrer, bureau), onglets, zoom, défilement, capture d'écran, verrouillage, Wi-Fi, redémarrage, extinction.</p>
+          <p class="say">« Monte le son. » · « Mets le mode sombre. »</p>
+        </div>
+        <div class="item">
+          <h4>Clavier et souris</h4>
+          <p>Taper du texte, cliquer, raccourcis clavier, déplacer la souris, trouver un élément à l'écran et cliquer dessus.</p>
+        </div>
+        <div class="item">
+          <h4>Navigateur web</h4>
+          <p>Ouvrir, chercher, cliquer, remplir un formulaire, gérer les onglets, faire une capture — dans le navigateur habituel (Chrome, Edge, Firefox…) avec ses comptes connectés.</p>
+        </div>
+        <div class="item">
+          <h4>Fichiers et dossiers</h4>
+          <p>Retrouver un fichier par son nom dit à voix haute (fautes et accents tolérés), l'ouvrir, lister, créer, copier, déplacer, renommer, supprimer, lire, écrire, voir les plus gros fichiers et l'espace disque, ranger le bureau.</p>
+          <p class="say">« Ouvre mon dossier Ydays. »</p>
+        </div>
+        <div class="item">
+          <h4>Annuler ce qu'il a fait</h4>
+          <p>Un fichier déplacé, renommé, créé ou écrit, un volume, une luminosité, un mode sombre ou un Wi-Fi changé : il revient en arrière.</p>
+          <p class="say">« Annule. » · « Remets comme avant. »</p>
+        </div>
+        <div class="item">
+          <h4>Confirmation impossible à contourner</h4>
+          <p>Redémarrer, éteindre ou couper le Wi-Fi attend un bouton pressé par l'utilisateur : le modèle ne peut pas confirmer à sa place.</p>
+        </div>
+        <div class="item">
+          <h4>État de la machine</h4>
+          <p>Processeur, mémoire, carte graphique, température, temps de fonctionnement ; alerte vocale si l'un d'eux s'emballe.</p>
+          <p class="say">« Mon PC chauffe ? »</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 04 ───────────────────────────────────────────────────── -->
+    <section>
+      <header><span class="num">04</span><h2>S'informer</h2><p>Recherche, actualité, veille</p></header>
+      <div class="items">
+        <div class="item">
+          <h4>Recherche web en cinq modes</h4>
+          <p>Recherche simple, actualités, recherche approfondie, prix d'un produit, comparaison côte à côte.</p>
+          <p class="say">« Compare l'iPhone 17 et le Pixel 10. »</p>
+        </div>
+        <div class="item">
+          <h4>Météo</h4>
+          <p>Le temps qu'il fait dans une ville, celle de l'utilisateur par défaut.</p>
+        </div>
+        <div class="item">
+          <h4>Veille sur un sujet</h4>
+          <p>Il vérifie chaque jour s'il y a du nouveau sur les sujets suivis et le signale (crypto et finance exclues).</p>
+          <p class="say">« Surveille les annonces de Nintendo. »</p>
+        </div>
+        <div class="item">
+          <h4>Brief du matin</h4>
+          <p>Au premier lancement de la journée : l'heure, un rappel de la veille et les actualités.</p>
+        </div>
+        <div class="item">
+          <h4>Interventions spontanées</h4>
+          <p>Selon le moment de la journée, les projets en cours et la conversation, il peut relancer de lui-même, sans se répéter.</p>
+        </div>
+        <div class="item">
+          <h4>Panneau de lecture</h4>
+          <p>Résultats, actualités et briefings s'affichent sous le cadran, pour les lire tranquillement.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 05 ───────────────────────────────────────────────────── -->
+    <section>
+      <header><span class="num">05</span><h2>Créer</h2><p>Documents, présentations, images, vidéos</p></header>
+      <div class="items">
+        <div class="item">
+          <h4>Documents PDF</h4>
+          <p>Rapport, fiche de cours, lettre, guide, antisèche… écrits et mis en page par Claude, ouverts à la fin.</p>
+          <p class="say">« Fais-moi une fiche de révision sur le RGPD. »</p>
+        </div>
+        <div class="item">
+          <h4>Présentations</h4>
+          <p>Un PowerPoint au texte modifiable, sa version web et une vidéo motion design, chacun avec une mise en page propre au sujet.</p>
+        </div>
+        <div class="item">
+          <h4>Vidéos motion design</h4>
+          <p>Titres animés, typographie cinétique, infographies, intros, clips réseaux sociaux ; format paysage, portrait ou carré.</p>
+        </div>
+        <div class="item">
+          <h4>Images</h4>
+          <p>Créer une image (illustration, logo, fond d'écran) ou modifier une photo : changer le fond, le style, ajouter ou retirer un élément.</p>
+          <p class="say">« Maintenant, mets-la en bleu. »</p>
+        </div>
+        <div class="item">
+          <h4>Graphiques</h4>
+          <p>Barres, lignes, aires, camembert, anneau, nuage de points, histogramme ou courbe d'une fonction, avec les chiffres de la conversation ou d'une recherche.</p>
+          <p class="say">« Trace la courbe de x² entre −5 et 5. »</p>
+        </div>
+        <div class="item">
+          <h4>Code</h4>
+          <p>Écrire, modifier, expliquer ou exécuter un fichier de code.</p>
+        </div>
+        <div class="item">
+          <h4>Vidéos à l'écran</h4>
+          <p>YouTube, un fichier ou une adresse vidéo, lus au centre de la fenêtre ; son coupé au départ, et micro coupé dès que le son est mis.</p>
+          <p class="say">« Mets la bande-annonce de Dune. »</p>
+        </div>
+        <div class="item">
+          <h4>Bien rangé</h4>
+          <p>Chaque création va dans son dossier : Documents/JARVIS, Images/JARVIS, Vidéos/JARVIS.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 06 ───────────────────────────────────────────────────── -->
+    <section>
+      <header><span class="num">06</span><h2>Réfléchir avec Claude</h2><p>Les questions qui demandent du raisonnement</p></header>
+      <div class="items">
+        <div class="item">
+          <h4>Réponse réfléchie</h4>
+          <p>Explications, conseils, analyse, mathématiques, rédaction, code, plans, comparaisons, résumés de texte.</p>
+          <p class="say">« Explique-moi la différence entre TCP et UDP. »</p>
+        </div>
+        <div class="item">
+          <h4>Tâche de fond</h4>
+          <p>Recherche sur plusieurs sources, écriture de fichiers, traitement de données : Claude travaille en arrière-plan et Jarvis annonce le résultat.</p>
+        </div>
+        <div class="item">
+          <h4>Compétences Claude</h4>
+          <p>Chercher, installer, créer, utiliser ou supprimer des compétences — des méthodes réutilisables, d'un catalogue public ou décrites par l'utilisateur.</p>
+        </div>
+        <div class="item">
+          <h4>Moins de jetons</h4>
+          <p>Bascule Claude / Gemini seul, passerelle gratuite (OmniRoute ou FreeLLMAPI) en appui, et compteur des jetons dépensés chaque jour.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 07 ───────────────────────────────────────────────────── -->
+    <section>
+      <header><span class="num">07</span><h2>Mener un projet</h2><p>De l'idée au dossier de soutenance</p></header>
+      <div class="items">
+        <div class="item wide">
+          <h4>Direction Projet — un brief, tout le dossier</h4>
+          <p>On décrit le projet une fois, en texte libre ou par un questionnaire de 12 questions ; Jarvis enchaîne seul, en arrière-plan, chaque étape bâtie sur la précédente :</p>
+          <div class="flow">
+            <span>Scrum</span><i>→</i><span>DDD</span><i>→</i><span>Chiffrage</span><i>→</i><span>Code</span><i>→</i><span>Soutenance</span>
+          </div>
+        </div>
+        <div class="item">
+          <h4>Dossier Scrum</h4>
+          <p>Bête à cornes, pieuvre, SWOT, parties prenantes et RACI, backlog de découverte, cahier des charges (NF EN 16271, PDF et Word), product backlog, sprint backlog, burndown, vélocité, revues et rétrospectives, risques et carte de chaleur, Gantt.</p>
+          <p class="say">« Crée le dossier Scrum de mon application de covoiturage. »</p>
+        </div>
+        <div class="item">
+          <h4>Modèle du domaine (DDD)</h4>
+          <p>Langage commun, sous-domaines, contextes délimités et carte de contexte, agrégats et invariants, objets valeur, événements ; le code est ensuite relu contre ce modèle.</p>
+        </div>
+        <div class="item">
+          <h4>Chiffrage</h4>
+          <p>Découpage du travail (WBS), estimation, budget, coût total de possession (TCO) et pitch ; les calculs sont vérifiés par un script, pas par le modèle.</p>
+        </div>
+        <div class="item">
+          <h4>Construire une application</h4>
+          <p>Un projet suivi sur plusieurs jours, étape par étape : analyse, spécification, architecture, design, développement, back-end, tests, comparaison, marque, lancement, déploiement — d'après une idée ou une app existante.</p>
+        </div>
+        <div class="item">
+          <h4>Équipe d'experts IT</h4>
+          <p>Un chef planifie, des spécialistes travaillent en parallèle, un relecteur vérifie ; ou une tâche confiée à un seul expert.</p>
+          <div class="chips">
+            <span>programmation</span><span>web</span><span>mobile</span><span>desktop</span>
+            <span>cybersécurité</span><span>réseau</span><span>infra</span><span>cloud</span>
+            <span>DevOps</span><span>bases de données</span><span>data</span><span>ML</span>
+            <span>agents IA</span><span>design UI</span><span>tests</span><span>architecture</span><span>juridique</span>
+          </div>
+        </div>
+        <div class="item">
+          <h4>Garde-fou juridique</h4>
+          <p>Après chaque travail d'agent, un contrôle des licences, du droit d'auteur et du RGPD ; ce qui pose problème est signalé et corrigé.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 08 ───────────────────────────────────────────────────── -->
+    <section>
+      <header><span class="num">08</span><h2>Au quotidien</h2><p>Mémoire, cours, messages, téléphone</p></header>
+      <div class="items">
+        <div class="item">
+          <h4>Mémoire à long terme</h4>
+          <p>Il retient ce qui compte (prénom, études, projets, goûts), le retrouve à la demande, et résume chaque session pour en reparler le lendemain. Tout reste sur l'ordinateur ; le panneau Mémoire permet de tout voir et de supprimer un souvenir.</p>
+          <p class="say">« Qu'est-ce que tu sais sur moi ? »</p>
+        </div>
+        <div class="item">
+          <h4>Écoute le cours</h4>
+          <p>Un clic et il écoute le cours en arrière-plan ; Gemini transcrit par tranches de 10 minutes et, à l'arrêt, une synthèse PDF s'ouvre (consignes et dates comprises). Seule la synthèse est gardée.</p>
+        </div>
+        <div class="item">
+          <h4>Rappels</h4>
+          <p>Un rappel à une date et une heure, affiché par le système même si Jarvis est fermé.</p>
+          <p class="say">« Rappelle-moi demain à 8 h de rendre le dossier. »</p>
+        </div>
+        <div class="item">
+          <h4>Messages</h4>
+          <p>Envoyer un message sur WhatsApp, Telegram ou une autre messagerie ; il dit clairement si l'envoi a échoué.</p>
+        </div>
+        <div class="item wide">
+          <h4>Jarvis sur le téléphone</h4>
+          <p>Couplage par QR code et clé à usage unique, échanges chiffrés en AES-256 : discuter avec Jarvis, lui envoyer des fichiers et les récupérer, lui parler par le micro du téléphone, le réveiller à distance.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 09 ───────────────────────────────────────────────────── -->
+    <section>
+      <header><span class="num">09</span><h2>Personnaliser et étendre</h2><p>À l'image de son utilisateur</p></header>
+      <div class="items">
+        <div class="item">
+          <h4>Son nom, le vôtre, sa voix, sa couleur</h4>
+          <p>Tout se change depuis MENU, sans redémarrer ; thème sombre ou clair.</p>
+        </div>
+        <div class="item">
+          <h4>Micro et haut-parleurs</h4>
+          <p>Choisis par leur nom, dans une liste testée où chaque entrée fonctionne vraiment.</p>
+        </div>
+        <div class="item">
+          <h4>Démarrage et raccourcis</h4>
+          <p>Lancement automatique avec l'ordinateur, raccourci sur le bureau, plein écran (F11).</p>
+        </div>
+        <div class="item">
+          <h4>Plugins</h4>
+          <p>Un fichier Python déposé dans <b>plugins/</b> ajoute une compétence au prochain lancement, avec ses propres réglages.</p>
+        </div>
+        <div class="item">
+          <h4>Résistant aux pannes</h4>
+          <p>Si un modèle Gemini est saturé ou en panne, il passe au suivant d'une échelle de modèles mesurée plutôt que d'échouer.</p>
+        </div>
+        <div class="item">
+          <h4>Il se connaît</h4>
+          <p>Son nom, son système, ses capacités et ses limites sont recalculés à chaque session : renommé ou enrichi d'un plugin, il le sait.</p>
+        </div>
+      </div>
+    </section>
+
+    <div class="note">
+      <h3>Bon à savoir</h3>
+      <ul>
+        <li>Les actions irréversibles (éteindre, redémarrer, couper le Wi-Fi) attendent toujours une confirmation à l'écran.</li>
+        <li>Le DDD et le chiffrage se lancent depuis la page Direction Projet, pas encore à la voix seule.</li>
+        <li>L'écoute du cours passe uniquement par Gemini : pensez à demander l'accord de l'enseignant avant d'enregistrer.</li>
+        <li>La veille quotidienne refuse les sujets crypto et finance.</li>
+      </ul>
+    </div>
+
+    <p class="colophon">
+      Jarvis — fork Ydays de Mark LV (FatihMakes). Liste établie à partir du code
+      du projet en décembre 2026 : les 30 outils déclarés au modèle vocal et les
+      fonctions de la fenêtre.
+    </p>
+
+  </main>
+</body>
+</html>
