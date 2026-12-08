@@ -418,17 +418,38 @@ def search_memory(query: str, limit: int = 8) -> str:
             if s > 0:
                 rows.append((s, cat, key, val))
 
-    if not rows:
+    # Past conversations, from the memory graph, each with what the user
+    # linked to it there; the facts below get their links the same way.
+    graph = None
+    try:
+        from memory import memory_graph
+        graph = memory_graph.load()
+        talks = memory_graph.search(words, limit=3, graph=graph)
+    except Exception as e:
+        print(f"[Memory] ⚠️ Conversation search failed: {e}")
+        talks = []
+
+    if not rows and not talks:
         return (f"Nothing stored about '{query}'." if query
                 else "I have not stored anything about this person yet.")
 
-    rows.sort(key=lambda r: (-r[0], r[2]))
-    lines = [f"{cat}/{_pretty(key)}: {val}" for _s, cat, key, val in rows[:max(1, limit)]]
-    head  = (f"Stored facts matching '{query}':" if query
-             else "Everything currently stored:")
-    more  = (f"\n(+{len(rows) - len(lines)} more — search with a narrower keyword)"
-             if len(rows) > len(lines) else "")
-    return head + "\n" + "\n".join(lines) + more
+    out = []
+    if rows:
+        rows.sort(key=lambda r: (-r[0], r[2]))
+        lines = []
+        for _s, cat, key, val in rows[:max(1, limit)]:
+            lines.append(f"{cat}/{_pretty(key)}: {val}")
+            if graph is not None:
+                lines.extend(memory_graph.linked_to(cat, key, graph))
+        head  = (f"Stored facts matching '{query}':" if query
+                 else "Everything currently stored:")
+        more  = (f"\n(+{len(rows) - len(lines)} more — search with a narrower keyword)"
+                 if len(rows) > len(lines) else "")
+        out.append(head + "\n" + "\n".join(lines) + more)
+    if talks:
+        out.append((f"Past conversations matching '{query}':" if query
+                    else "Most recent past conversations:") + "\n" + "\n".join(talks))
+    return "\n\n".join(out)
 
 
 def all_entries_for_ui() -> list[dict]:
@@ -507,7 +528,15 @@ def reset_memory() -> int:
         MEMORY_PATH.parent.mkdir(parents=True, exist_ok=True)
         MEMORY_PATH.write_text(json.dumps(_empty_memory(), indent=2, ensure_ascii=False),
                                encoding="utf-8")
-    print(f"[Memory] 🧹 Reset — {count} facts forgotten (backup: {BACKUP_PATH.name})")
+    # The saved conversations are part of "everything" too.
+    try:
+        from memory import memory_graph
+        talks = memory_graph.reset()
+    except Exception as e:
+        print(f"[Memory] ⚠️ Could not empty the memory graph: {e}")
+        talks = 0
+    print(f"[Memory] 🧹 Reset — {count} facts and {talks} conversations forgotten "
+          f"(backups: {BACKUP_PATH.name}, memory_graph.backup.json)")
     return count
 
 
@@ -615,11 +644,18 @@ def set_fact(category: str, key: str, value: str,
 _SESSION_MAX = 3   # safety cap — in practice 0-1 entries after pop
 
 
-def save_session_summary(summary: str, language: str = "") -> None:
-    """Append a 1-2 sentence session summary to long_term.json['sessions']."""
+def save_session_summary(summary: str, language: str = "", title: str = "") -> None:
+    """Append a 1-2 sentence session summary to long_term.json['sessions'],
+    which the next briefing consumes, and keep the conversation for good as a
+    block of the memory graph (memory/memory_graph.py)."""
     summary = (summary or "").strip()
     if not summary:
         return
+    try:
+        from memory import memory_graph
+        memory_graph.add_conversation(summary[:600], title, language)
+    except Exception as e:
+        print(f"[Memory] ⚠️ Could not add the conversation to the graph: {e}")
     memory   = load_memory()
     sessions = memory.get("sessions", [])
     if not isinstance(sessions, list):
@@ -646,6 +682,13 @@ def pop_last_session() -> dict | None:
     Return AND remove the most recent session entry.
     Calling this consumes the entry so it is never repeated in future briefings.
     """
+    # The first time, the memory graph copies the sessions still here before
+    # this one is consumed: a summary saved by an older version stays a block.
+    try:
+        from memory import memory_graph
+        memory_graph.load()
+    except Exception as e:
+        print(f"[Memory] ⚠️ Memory graph unavailable: {e}")
     with _lock:
         if not MEMORY_PATH.exists():
             return None

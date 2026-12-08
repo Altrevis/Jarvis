@@ -291,12 +291,36 @@ python setup.py        # creates .venv, installs deps for YOUR OS + the browser 
 A command centre: navy glass cards edged in cyan light round the assistant's core.
 
 * **The core** — the assistant, drawn as a holographic globe over a projector ring. The globe and its satellites turn faster while a task runs, the ring round it moves with the real voice, and the line under it says what it is doing (listening, speaking, working, muted). A task in progress shows underneath, with **STOP · ESC** while there is something to stop.
-* **The navigation column** — Command Center, **DIRECTION PROJET**, **ÉCOUTE LE COURS**, Memory, AI Engine (Claude), Plugins, Audio Devices, Customise, Remote Control; under them the voice card (meter, microphone, **F4**) and **FOCUS MODE**, which puts the cards away and leaves the core and the conversation.
+* **The navigation column** — Command Center, **DIRECTION PROJET**, **ÉCOUTE LE COURS**, Memory, **GRAPHE MÉMOIRE**, AI Engine (Claude), Plugins, Audio Devices, Customise, Remote Control; under them the voice card (meter, microphone, **F4**) and **FOCUS MODE**, which puts the cards away and leaves the core and the conversation.
 * **The cards** — *AI Core overview* (engine, memory, voice, wake word, tasks, system), *Active agents* (the tools running now, then the specialists of `skill_spaces/` on standby), *Mission timeline* (the session's tasks and how they went), *Quick commands* (new project, briefing, `/compact`, remote control), *System monitor* (CPU, RAM, disk), *Memory insights* (one star per memory field, today's tokens) and *LLM status* (Gemini, Claude, gateway, images). Every figure is read from the machine or the configuration; nothing is invented.
 * **The conversation** — what you said and what it answered, with system lines kept small. One bar to write: **+** attaches a file (or drop it anywhere on the window), the microphone mutes and unmutes (**F4**), the arrow sends.
 * **The bars** — on top the status, the date and the time, full screen and the settings gear (wake word, push-to-talk, morning brief, auto-start, desktop shortcut, plugin settings); at the bottom the system, uptime and network, **TALK TO JARVIS** (the microphone) and **BRIEFING**, the start-up briefing on demand.
 
-On a narrow window the navigation column keeps its icons only and the lower cards make room for the core. The theme is dark by default. For the daylight version, add `"ui_theme": "light"` to `config/api_keys.json` and restart; the phone page follows the same setting. The accent colour is chosen in **Customise** (**DEFAULT** brings back the cyan).
+On a narrow window the navigation column keeps its icons only and the lower cards make room for the core; on a short one the voice card goes (the microphone is still on **TALK TO JARVIS** and in the command bar). The theme is dark by default. For the daylight version, add `"ui_theme": "light"` to `config/api_keys.json` and restart; the phone page follows the same setting. The accent colour is chosen in **Customise** (**DEFAULT** brings back the cyan).
+
+---
+
+## 🕸️ Graphe mémoire — what Jarvis remembers, linked by hand
+
+**GRAPHE MÉMOIRE** in the navigation column (or **Graph ›** on the *Memory insights* card) shows everything Jarvis remembers as blocks:
+
+* **every fact of the MEMORY panel** (purple strip: the date, the field, the fact's name and what it says), read straight from `long_term.json`;
+* **every saved conversation** (accent strip: the date and time, a short title, the summary).
+
+It is live: the page checks both files every second, so a fact Jarvis saves in the middle of a conversation, or a conversation that ends, appears by itself with a message (« Nouveau souvenir : … »); a fact removed in the MEMORY panel disappears the same way. You link the blocks yourself:
+
+* **Link** — every block has a point ● in the middle of each side. Drag from one onto another block and the two are linked; a message says who is now linked to whom. A block takes any number of links, and several blocks can be linked to the same one (the message then lists everything that block is linked to). The same pair is never linked twice.
+* **Unlink** — hover or click a link, then the ✕ in its middle (or **Suppr**); or ✕ beside a name in the panel.
+* **The panel** — click a block: its title (edit it, **Enter**), its summary, **RELIÉ À** with every block it is linked to (a click goes there), and **SUPPRIMER CE SOUVENIR** (two clicks). Hovering a block that has links lights it up with them and fades the rest.
+* **Move around** — drag a block to place it, drag the background to move, the wheel to zoom; **TOUT VOIR** fits everything, **RÉORGANISER** brings linked blocks together.
+
+Renaming a fact renames it in the MEMORY panel too (its links follow), and deleting a fact here is the same as ✕ there.
+
+A conversation becomes a block when it ends (the end-of-session summary, at least one exchange), with a title the same summary call writes — no extra model call. Before this page, a session summary lived only until the next briefing consumed it; the graph keeps it. The summaries already in `long_term.json` are copied in the first time.
+
+The links are not only drawn: `recall_memory` returns, with each fact and each past conversation it finds, what you linked to it. Ask about one subject and Jarvis gets the related memories too.
+
+The facts stay in `memory/long_term.json`; the conversations, the links and where each block sits are in `memory/memory_graph.json`, written at every change. **MEMORY → TOUT EFFACER** empties both.
 
 ---
 
@@ -538,6 +562,7 @@ Mark LV/
 │   └── <domain>/SPACE.md     #   the specialist's role, routing words, model, shell presets
 ├── memory/
 │   ├── memory_manager.py     # Load/save long_term.json — sessions, monitors, identity
+│   ├── memory_graph.py       # GRAPHE MÉMOIRE — facts + saved conversations as blocks, the links drawn between them
 │   ├── config_manager.py     # api_keys.json access — key, OS, name, voice, colour, toggles
 │   └── long_term.json        # Persistent store — created on first run
 ├── core/
@@ -588,8 +613,9 @@ Everything stays on your machine. There is no MARK server, no telemetry and no a
 | Dashboard TLS certificate + private key | `config/certs/` | Generated locally, self-signed, never leaves the machine. |
 | Claude token (from `claude setup-token`) | `config/api_keys.json` | Same file, same care. Handed only to the `claude` process this app starts. |
 | What the assistant remembers about you | `memory/long_term.json` | **⚙ SETUP → 🧠 MEMORY → RESET ALL** erases it; the previous file is kept once as `memory/long_term.backup.json`. |
+| Saved conversations (summaries), the links you drew, where the blocks sit | `memory/memory_graph.json` | Delete one in **GRAPHE MÉMOIRE**, or all of them with RESET ALL; the previous file is kept once as `memory/memory_graph.backup.json`. |
 
-All three are listed in `.gitignore`, so a fork or a pull request cannot leak them by accident. **If you have already committed `config/api_keys.json` anywhere public, revoke that key** at [aistudio.google.com](https://aistudio.google.com/app/apikey) and generate a new one — removing the file in a later commit does not remove it from the history.
+All of them are listed in `.gitignore`, so a fork or a pull request cannot leak them by accident. **If you have already committed `config/api_keys.json` anywhere public, revoke that key** at [aistudio.google.com](https://aistudio.google.com/app/apikey) and generate a new one — removing the file in a later commit does not remove it from the history.
 
 Your voice is streamed to Google's Gemini Live API while a session is open, and stops when you mute or close the app. The text of requests the assistant hands to Claude — and any screenshot or file it is asked to read — goes to Anthropic through Claude Code.
 

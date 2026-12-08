@@ -27,6 +27,11 @@ memory/long_term.json
 memory/*.db
 # The copy MEMORY → RESET ALL keeps of what it erased
 memory/long_term.backup.json
+# Saved conversations and the links drawn between them (GRAPHE MÉMOIRE), the
+# copy kept when one is deleted, and the file being written
+memory/memory_graph.json
+memory/memory_graph.backup.json
+memory/memory_graph.json.tmp
 # Tokens spent per engine per day (core/usage.py)
 config/usage.json
 # Tokens spent since the last /compact (core/usage.py)

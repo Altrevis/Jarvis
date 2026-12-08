@@ -523,7 +523,8 @@ TOOL_DECLARATIONS = [
             "call this FIRST. "
             "Also call it before saying you do not know something personal, and "
             "when the user asks what you remember about them (leave query empty "
-            "for everything). "
+            "for everything) or what you talked about before: it also searches "
+            "past conversations, with the ones the user linked to them. "
             "This is a local file search: it is instant and costs nothing."
         ),
         "parameters": {
@@ -2152,20 +2153,26 @@ class JarvisLive:
         lang = lang or "English"
 
         convo = "\n".join(log[-40:])   # cap at last 40 turns to stay within token budget
+        # The title names the conversation's block in the MEMORY GRAPH page.
         prompt = (
-            f"Summarize this conversation in 1-2 sentences in {lang}. "
-            "Focus on what the user accomplished or discussed. "
+            f"Summarize this conversation in {lang}. First line: a title of at most "
+            "6 words naming its subject. Then, on the next line, 1-2 sentences "
+            "about what the user accomplished or discussed. "
             "Refer to the user as 'the user' (in that language) — never by a "
             "personal name, even if the assistant used one. "
-            "Output ONLY the summary text, nothing else:\n\n" + convo
+            "Output ONLY these two lines, nothing else:\n\n" + convo
         )
         try:
             from core import gemini
-            summary = await asyncio.to_thread(
+            text = await asyncio.to_thread(
                 gemini.text, prompt, gemini.SMART, None, 30_000,
             )
+            lines = [re.sub(r"^(title|titre|summary|résumé)\s*:\s*", "", l.strip(" #*\"«»"),
+                            flags=re.I)
+                     for l in (text or "").strip().splitlines() if l.strip()]
+            title, summary = (lines[0], " ".join(lines[1:])) if len(lines) > 1 else ("", " ".join(lines))
             if summary:
-                save_session_summary(summary, lang)
+                save_session_summary(summary, lang, title)
         except Exception as e:
             print(f"[Memory] ⚠️ Session summary failed: {e}")
 
