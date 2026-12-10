@@ -4386,11 +4386,17 @@ class PluginSettingsOverlay(QWidget):
 
 
 class RemoteKeyOverlay(QWidget):
-    """Floating overlay — QR code for instant phone pairing + manual key fallback."""
+    """Floating overlay — QR code for instant phone pairing + manual key fallback.
+
+    The QR code pairs the phone and opens the remote; from there the phone can
+    install it as an app (dashboard/static/app.html), which only opens while
+    this PC runs JARVIS. Paired phones are remembered across restarts —
+    FORGET PHONES drops them all. The certificate line is the fingerprint of
+    this PC's local authority, to compare with the one the phone installs."""
 
     closed = pyqtSignal()
 
-    _OW, _OH = 400, 465
+    _OW, _OH = 420, 500
 
     def __init__(self, url: str, key: str, auto_login_url: str = "",
                  manual_url: str = "", expiry_secs: int = 600, parent=None):
@@ -4405,6 +4411,7 @@ class RemoteKeyOverlay(QWidget):
         """)
         self._expiry          = time.time() + expiry_secs
         self._on_new_key      = None
+        self._on_forget       = None
         self._auto_login_url  = auto_login_url
         self._manual_url      = manual_url or url
 
@@ -4442,7 +4449,9 @@ class RemoteKeyOverlay(QWidget):
 
         self._update_qr(auto_login_url)
 
-        lay.addWidget(_lbl("Scan with phone camera to connect instantly", 8, color=C.TEXT_DIM))
+        lay.addWidget(_lbl("Scan with the phone's camera — then INSTALL to keep it on the "
+                           "home screen. The app opens only while JARVIS runs here.",
+                           8, color=C.TEXT_DIM))
 
         sep2 = QFrame(); sep2.setFrameShape(QFrame.Shape.HLine)
         sep2.setStyleSheet(f"color: {C.BORDER}; margin: 1px 0;")
@@ -4478,6 +4487,18 @@ class RemoteKeyOverlay(QWidget):
         self._timer_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(self._timer_lbl)
 
+        try:
+            from dashboard.server import ca_fingerprint
+            fp = ca_fingerprint()
+        except Exception:
+            fp = ""
+        if fp:
+            fp_lbl = _lbl(f"Certificate  {fp}…", 7, color=C.TEXT_DIM)
+            fp_lbl.setToolTip("Empreinte du certificat de ce PC — la même doit apparaître "
+                              "dans les détails du certificat installé sur le téléphone.")
+            fp_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            lay.addWidget(fp_lbl)
+
         btn_row = QHBoxLayout(); btn_row.setSpacing(8)
         new_btn = QPushButton("NEW KEY")
         new_btn.setFixedHeight(32)
@@ -4492,6 +4513,22 @@ class RemoteKeyOverlay(QWidget):
         """)
         new_btn.clicked.connect(self._refresh_key)
         btn_row.addWidget(new_btn)
+
+        forget_btn = QPushButton("FORGET PHONES")
+        forget_btn.setFixedHeight(32)
+        forget_btn.setFont(_font(8, QFont.Weight.Bold))
+        forget_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        forget_btn.setToolTip("Oublie tous les téléphones appairés : "
+                              "ils devront rescanner un QR code.")
+        forget_btn.setStyleSheet(f"""
+            QPushButton {{
+                background: transparent; color: {C.RED};
+                border: 1px solid {C.BORDER}; border-radius: 5px;
+            }}
+            QPushButton:hover {{ background: {C.BAD_BG}; border: 1px solid {C.RED}; }}
+        """)
+        forget_btn.clicked.connect(self._forget_phones)
+        btn_row.addWidget(forget_btn)
 
         close_btn = QPushButton("DISMISS")
         close_btn.setFixedHeight(32)
@@ -4515,6 +4552,27 @@ class RemoteKeyOverlay(QWidget):
 
     def set_new_key_callback(self, fn) -> None:
         self._on_new_key = fn
+
+    def set_forget_callback(self, fn) -> None:
+        self._on_forget = fn
+
+    def _forget_phones(self) -> None:
+        if not self._on_forget:
+            return
+        try:
+            n = int(self._on_forget() or 0)
+        except Exception:
+            n = 0
+        self._ctimer.stop()
+        self._timer_lbl.setText(f"{n} phone{'s' if n != 1 else ''} forgotten — "
+                                "scan again to pair" if n else "No paired phone")
+        self._timer_lbl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
+        QTimer.singleShot(2500, self._resume_countdown)
+
+    def _resume_countdown(self) -> None:
+        if self.isVisible() and self._expiry > time.time():
+            self._ctimer.start(1000)
+            self._tick()
 
     def _update_qr(self, url: str) -> None:
         if not url:
@@ -8459,6 +8517,7 @@ class MainWindow(QMainWindow):
 
         self.on_text_command   = None
         self.on_remote_clicked = None   # callable: () -> (url, key) | None
+        self.on_forget_devices = None   # callable: () -> int — unpair every phone
         self.on_interrupt      = None   # callable: () -> None — stop JARVIS mid-speech
         self.on_voice_change   = None   # callable: () -> None — rebuild session with new voice
         self.on_audio_device_change = None  # callable: () -> None — reopen audio streams
@@ -11226,6 +11285,7 @@ class MainWindow(QMainWindow):
         ov  = RemoteKeyOverlay(url, key, auto_login_url=auto, manual_url=manual,
                                expiry_secs=600, parent=cw)
         ov.set_new_key_callback(self.on_remote_clicked)
+        ov.set_forget_callback(self.on_forget_devices)
         ov.setGeometry(
             (cw.width()  - ow) // 2,
             (cw.height() - oh) // 2,
@@ -12015,6 +12075,14 @@ class JarvisUI:
     @on_remote_clicked.setter
     def on_remote_clicked(self, cb):
         self._win.on_remote_clicked = cb
+
+    @property
+    def on_forget_devices(self):
+        return self._win.on_forget_devices
+
+    @on_forget_devices.setter
+    def on_forget_devices(self, cb):
+        self._win.on_forget_devices = cb
 
     @property
     def on_interrupt(self):

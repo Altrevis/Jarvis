@@ -10,8 +10,11 @@
 # left the API key file free to be committed.
 # Your Gemini API key, plus per-plugin credentials
 config/api_keys.json
-# The dashboard's TLS private key and certificate
+# The dashboard's TLS private key and certificate, and its local authority
 config/certs/
+# Phones paired with the remote (hashed tokens + their session keys)
+config/remote_devices.json
+config/remote_devices.tmp
 # A LINKED WhatsApp session — committing it hands somebody your WhatsApp
 # account, not just a key
 config/whatsapp_web/

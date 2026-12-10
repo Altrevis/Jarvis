@@ -1,0 +1,154 @@
+/* hud.css — the look of the phone app, shared by app.html, login.html and
+   offline.html. The same command centre as the desktop window (ui.py, class C):
+   navy glass, one accent of light, Rajdhani for titles and Inter for text.
+
+   The accent (--pri, --pri-dim, --pri-gho, --pri-rgb) follows the colour
+   chosen in Customise: each page receives it from the server right after
+   this file. data-theme on <html> is "dark" or "light" ("ui_theme"). */
+
+/* ── Type: served by JARVIS itself from config/fonts (OFL, see credits.json) */
+@font-face { font-family: 'Rajdhani'; font-weight: 500; font-display: swap;
+             src: url('/static/fonts/Rajdhani-500.ttf') format('truetype'); }
+@font-face { font-family: 'Rajdhani'; font-weight: 600; font-display: swap;
+             src: url('/static/fonts/Rajdhani-600.ttf') format('truetype'); }
+@font-face { font-family: 'Rajdhani'; font-weight: 700; font-display: swap;
+             src: url('/static/fonts/Rajdhani-700.ttf') format('truetype'); }
+@font-face { font-family: 'Inter'; font-weight: 400; font-display: swap;
+             src: url('/static/fonts/Inter-400.ttf') format('truetype'); }
+@font-face { font-family: 'Inter'; font-weight: 500; font-display: swap;
+             src: url('/static/fonts/Inter-500.ttf') format('truetype'); }
+@font-face { font-family: 'Inter'; font-weight: 600; font-display: swap;
+             src: url('/static/fonts/Inter-600.ttf') format('truetype'); }
+
+/* ── Palette: the names of ui.py's class C ─────────────────────────────── */
+:root {
+  --bg:       #040a14;   /* the page: navy black */
+  --panel:    #0a1526;   /* cards */
+  --panel2:   #0e1d33;   /* rows inside a card */
+  --dark:     #06101d;   /* top and bottom bars */
+  --border:   #15304b;   /* hairline */
+  --border-b: #1f4a6e;   /* stronger hairline */
+  --pri:      #38d6ff;   /* the accent — replaced by the saved colour */
+  --pri-dim:  #1d7ea6;
+  --pri-gho:  #0b2a42;
+  --pri-rgb:  56, 214, 255;
+  --acc:      #ff9f5a;   /* orange: speaking */
+  --acc2:     #ffc94d;   /* amber: standby, warnings */
+  --green:    #2fe39a;   /* connected, success */
+  --red:      #ff5d73;   /* errors, microphone live */
+  --purple:   #a78bfa;
+  --text:     #cfe3f5;
+  --med:      #93b4cf;   /* labels */
+  --dim:      #6a8aa8;   /* hints */
+  --white:    #eef8ff;   /* the strongest text */
+  --input:    #050d19;
+  --ok-bg:    #0b2a24;
+  --bad-bg:   #2a0f17;
+  --warn-bg:  #2a2210;
+  --glass:    rgba(10, 21, 38, 0.82);
+  --display:  'Rajdhani', 'Segoe UI', sans-serif;
+  --sans:     Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  --bg: #eaf1f8; --panel: #ffffff; --panel2: #f1f6fb; --dark: #f5f9fc;
+  --border: #d3e0ec; --border-b: #b4c9dd;
+  --pri: #0a7ea8; --pri-dim: #5aa9c9; --pri-gho: #dcf0f8; --pri-rgb: 10, 126, 168;
+  --acc: #c25e14; --acc2: #a87400; --green: #13865a; --red: #c0283f; --purple: #6d4fd8;
+  --text: #1a2b3c; --med: #3f566c; --dim: #5d7186; --white: #08131f;
+  --input: #ffffff; --ok-bg: #e2f4ec; --bad-bg: #fbe6e9; --warn-bg: #fbf0d9;
+  --glass: rgba(255, 255, 255, 0.86);
+  color-scheme: light;
+}
+
+/* ── Base ──────────────────────────────────────────────────────────────── */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html { background: var(--bg); -webkit-text-size-adjust: 100%; }
+body {
+  color: var(--text); font-family: var(--sans); font-size: 14px; line-height: 1.5;
+  /* The light the core sits in, as on the desktop page. */
+  background:
+    radial-gradient(120% 60% at 50% -10%, rgba(var(--pri-rgb), 0.13), transparent 60%),
+    radial-gradient(90% 50% at 50% 110%, rgba(var(--pri-rgb), 0.06), transparent 70%),
+    var(--bg);
+  background-attachment: fixed;
+}
+button, a, label, input { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8;
+        stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+[hidden] { display: none !important; }
+
+/* ── Wordmark ──────────────────────────────────────────────────────────── */
+.wordmark { font-family: var(--display); font-weight: 700; letter-spacing: 0.32em;
+            color: var(--white); text-transform: uppercase; }
+.wordmark b { color: var(--pri); font-weight: 700;
+              text-shadow: 0 0 12px rgba(var(--pri-rgb), 0.55); }
+.caps { font-family: var(--display); font-weight: 600; letter-spacing: 0.18em;
+        text-transform: uppercase; font-size: 11px; color: var(--med); }
+
+/* ── Glass card with a bracket of light on two corners ─────────────────── */
+.card {
+  position: relative; background: var(--glass); border: 1px solid var(--border);
+  border-radius: 14px; padding: 16px;
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+}
+.card::before, .card::after {
+  content: ''; position: absolute; width: 14px; height: 14px; pointer-events: none;
+  border-color: var(--pri); border-style: solid; opacity: 0.85;
+}
+.card::before { top: -1px; left: -1px; border-width: 2px 0 0 2px; border-top-left-radius: 14px; }
+.card::after  { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; border-bottom-right-radius: 14px; }
+.card-title { font-family: var(--display); font-weight: 700; font-size: 13px;
+              letter-spacing: 0.2em; text-transform: uppercase; color: var(--pri);
+              margin-bottom: 8px; }
+
+/* ── Buttons ───────────────────────────────────────────────────────────── */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 46px; padding: 0 18px; border-radius: 12px;
+  font-family: var(--display); font-weight: 700; font-size: 14px; letter-spacing: 0.16em;
+  text-transform: uppercase; text-decoration: none;
+  transition: transform 0.1s, background 0.2s, border-color 0.2s, box-shadow 0.2s;
+}
+.btn:active { transform: scale(0.97); }
+.btn-pri { background: var(--pri); color: var(--bg);
+           box-shadow: 0 0 22px rgba(var(--pri-rgb), 0.35); }
+.btn-ghost { background: var(--pri-gho); color: var(--pri); border: 1px solid var(--pri-dim); }
+.btn-quiet { color: var(--med); border: 1px solid var(--border); }
+.btn-block { width: 100%; }
+@media (hover: hover) {
+  .btn-pri:hover   { box-shadow: 0 0 30px rgba(var(--pri-rgb), 0.55); }
+  .btn-ghost:hover { border-color: var(--pri); }
+  .btn-quiet:hover { color: var(--text); border-color: var(--border-b); }
+}
+
+/* ── Status pill ───────────────────────────────────────────────────────── */
+.pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
+  border-radius: 99px; border: 1px solid var(--border); background: var(--panel);
+  font-family: var(--display); font-weight: 700; font-size: 11px; letter-spacing: 0.16em;
+  text-transform: uppercase; color: var(--dim); white-space: nowrap;
+}
+.pill .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.pill.ok   { color: var(--green); border-color: rgba(47, 227, 154, 0.45); background: var(--ok-bg); }
+.pill.warn { color: var(--acc2); border-color: rgba(255, 201, 77, 0.40); background: var(--warn-bg); }
+.pill.bad  { color: var(--red);  border-color: rgba(255, 93, 115, 0.45); background: var(--bad-bg); }
+.pill.ok .dot, .pill.warn .dot { animation: blink 2.2s ease-in-out infinite; }
+@keyframes blink { 50% { opacity: 0.35; } }
+
+/* ── The reactor: rings that turn round a core ─────────────────────────── */
+.reactor { position: relative; width: 120px; height: 120px; margin: 0 auto; }
+.reactor i { position: absolute; inset: 0; border-radius: 50%; border: 1.5px solid var(--pri-dim); }
+.reactor i:nth-child(1) { border-color: var(--pri); border-right-color: transparent;
+                          border-left-color: transparent; animation: spin 6s linear infinite;
+                          box-shadow: 0 0 24px rgba(var(--pri-rgb), 0.25); }
+.reactor i:nth-child(2) { inset: 16px; border-style: dashed; animation: spin 14s linear infinite reverse; }
+.reactor i:nth-child(3) { inset: 38px; background: radial-gradient(circle, var(--white) 0 22%,
+                          var(--pri) 23% 46%, transparent 48%); border: none;
+                          filter: drop-shadow(0 0 10px var(--pri)); animation: breathe 3s ease-in-out infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes breathe { 50% { transform: scale(0.86); opacity: 0.75; } }
+@media (prefers-reduced-motion: reduce) {
+  .reactor i, .pill .dot { animation: none !important; }
+}

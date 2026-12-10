@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="__THEME__">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="__BG__">
+  <title>__NAME__ — PC hors ligne</title>
+  <link rel="stylesheet" href="/static/hud.css">
+  <style>__ACCENT__</style>
+  <style>
+    /* The app only runs while JARVIS runs on the PC. When the PC does not
+       answer, the service worker shows this page instead of the browser's
+       error, and it opens the app by itself as soon as the PC is back. */
+    html, body { min-height: 100%; }
+    body {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 22px; text-align: center; min-height: 100vh; min-height: 100dvh;
+      padding: calc(24px + env(safe-area-inset-top)) calc(24px + env(safe-area-inset-right))
+               calc(24px + env(safe-area-inset-bottom)) calc(24px + env(safe-area-inset-left));
+    }
+    .wordmark { font-size: 26px; }
+    .reactor i:nth-child(1) { border-color: var(--acc2); border-right-color: transparent;
+                              border-left-color: transparent; box-shadow: none; }
+    .reactor i:nth-child(3) { filter: none; opacity: 0.35; }
+    h1 { font-family: var(--display); font-weight: 700; font-size: 22px; letter-spacing: 0.18em;
+         text-transform: uppercase; color: var(--acc2); }
+    .card { max-width: 380px; text-align: left; color: var(--med); font-size: 14px; }
+    .card p + p { margin-top: 10px; }
+    .card strong { color: var(--text); font-weight: 600; }
+    .retry { color: var(--dim); font-size: 12px; min-height: 18px; }
+  </style>
+</head>
+<body>
+  <div class="wordmark"><b>__NAME_1__</b>__NAME_REST__</div>
+  <div class="reactor" aria-hidden="true"><i></i><i></i><i></i></div>
+  <h1>PC hors ligne</h1>
+  <div class="card">
+    <p>L'app ne fonctionne que lorsque <strong>__NAME__ tourne sur ton PC</strong>.
+       Lance-le, et elle s'ouvrira d'elle-même.</p>
+    <p>Le téléphone doit être sur <strong>le même Wi-Fi</strong> que le PC.</p>
+    <p>Si l'adresse du PC a changé, rescanne le QR code :
+       <strong>Remote Control</strong> dans __NAME__ sur le PC.</p>
+  </div>
+  <button class="btn btn-ghost" id="again">Réessayer</button>
+  <div class="retry" id="retry" aria-live="polite"></div>
+
+  <script>
+    // Ask the PC every few seconds; open the app the moment it answers.
+    const retry = document.getElementById('retry');
+    let wait = 3, timer = null;
+
+    async function check() {
+      clearTimeout(timer);
+      retry.textContent = 'Recherche du PC…';
+      try {
+        const r = await fetch('/api/ping', { cache: 'no-store' });
+        if (r.ok) { location.replace('/'); return; }
+      } catch (_) { /* still offline */ }
+      wait = Math.min(wait + 1, 10);     // slower and slower, up to every 10 s
+      countdown(wait);
+    }
+
+    function countdown(s) {
+      retry.textContent = `Nouvel essai dans ${s} s`;
+      timer = setTimeout(() => (s > 1 ? countdown(s - 1) : check()), 1000);
+    }
+
+    document.getElementById('again').addEventListener('click', () => { wait = 2; check(); });
+    // Coming back to the app (unlocking the phone) checks at once.
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+    check();
+  </script>
+</body>
+</html>

@@ -71,7 +71,7 @@ It's not just an assistant — it's an extension of your digital life.
 | 📨 Send Message | Compose and send messages through WhatsApp, Telegram, and more |
 | 🖱️ Desktop Control | Taskbar, window management, and desktop-level operations |
 | 🧑‍💻 Silent Language Memory | Detects spoken language on first use — all future sessions adapt automatically |
-| 📱 Remote Dashboard | Control the assistant from your phone via QR code pairing |
+| 📱 Mobile app | Pair your phone with a QR code and install JARVIS on its home screen — it opens only while JARVIS runs on the PC |
 | ⚡ Auto-Start on Boot | Registers with the OS startup system (registry / LaunchAgent / .desktop) |
 | 📋 Clipboard Intelligence | Copy any text → floating panel with Translate / Summarise / Explain / Fix |
 | 🪪 Assistant Customization | Change the assistant name, your name, voice, and colour from the UI — takes effect immediately |
@@ -297,6 +297,19 @@ A command centre: navy glass cards edged in cyan light round the assistant's cor
 * **The bars** — on top the status, the date and the time, full screen and the settings gear (wake word, push-to-talk, morning brief, auto-start, desktop shortcut, plugin settings); at the bottom the system, uptime and network, **TALK TO JARVIS** (the microphone) and **BRIEFING**, the start-up briefing on demand.
 
 On a narrow window the navigation column keeps its icons only and the lower cards make room for the core; on a short one the voice card goes (the microphone is still on **TALK TO JARVIS** and in the command bar). The theme is dark by default. For the daylight version, add `"ui_theme": "light"` to `config/api_keys.json` and restart; the phone page follows the same setting. The accent colour is chosen in **Customise** (**DEFAULT** brings back the cyan).
+
+---
+
+## 📱 Mode mobile — JARVIS on your phone
+
+**Remote Control** shows a QR code. Scan it with the phone (same Wi-Fi as the PC): the phone is paired and opens the remote — the same command centre as the desktop, made for a phone: the core with the assistant's state and the PC's CPU, RAM and uptime, the conversation, **TALK TO JARVIS** (the phone's microphone, live), files to the PC, **WAKE** when it sleeps.
+
+**Install it as an app, once:**
+
+1. The page asks the phone to trust the PC first: **Télécharger le certificat**, then install it — Android: *Paramètres → Sécurité → Chiffrement et identifiants → Installer un certificat → Certificat CA*; iPhone: *Réglages → Général → VPN et gestion de l'appareil*, then *Informations → Réglages des certificats*. It is a certificate authority JARVIS made on this PC, **limited to private network addresses** (it cannot vouch for any website), and its fingerprint is shown on the PC under the QR code.
+2. Reopen the page: Chrome offers **Installer** (iPhone: *Partager → Sur l'écran d'accueil*, then type a key from **NEW KEY** — the installed app has its own storage).
+
+The app **only runs while JARVIS runs on the PC**: nothing of the app is kept on the phone, only a *PC hors ligne* screen that reopens it by itself once the PC answers. A paired phone reconnects alone after the PC restarts; **FORGET PHONES** in Remote Control unpairs them all at once (and cuts their open sessions), *Oublier ce téléphone* in the app's menu unpairs that one. The app lives at the PC's address: if the PC gets a new IP on the network, scan the QR code again (a fixed IP for the PC in the router avoids it).
 
 ---
 
@@ -644,7 +657,7 @@ Mark LV/
 │   └── wake_word.py          # Local "Hey Jarvis" detector — own thread, offline, opt-in
 └── config/
     ├── api_keys.json         # API key, name, voice, colour, toggles — created on first launch (git-ignored)
-    └── certs/                # Self-signed TLS pair for the phone dashboard — generated locally (git-ignored)
+    └── certs/                # Local CA + TLS pair for the phone app — generated locally (git-ignored)
 ```
 
 ---
@@ -667,7 +680,8 @@ Everything stays on your machine. There is no MARK server, no telemetry and no a
 | What | Where | Notes |
 |---|---|---|
 | Gemini API key, plugin credentials | `config/api_keys.json` | **Plaintext.** Anyone with your user account can read it. Treat it like a password file. |
-| Dashboard TLS certificate + private key | `config/certs/` | Generated locally, self-signed, never leaves the machine. |
+| Phone app: local certificate authority + server certificate | `config/certs/` | Generated locally. The authority's private key never leaves the machine; its certificate (no secret in it) is what the phone installs. Name-constrained to private network addresses. |
+| Phone app: paired phones | `config/remote_devices.json` | Hashes of the phones' tokens. **FORGET PHONES** in Remote Control empties it; a phone unused for 30 days is dropped. |
 | Claude token (from `claude setup-token`) | `config/api_keys.json` | Same file, same care. Handed only to the `claude` process this app starts. |
 | What the assistant remembers about you | `memory/long_term.json` | **⚙ SETUP → 🧠 MEMORY → RESET ALL** erases it; the previous file is kept once as `memory/long_term.backup.json`. |
 | Saved conversations (summaries), the links you drew, where the blocks sit | `memory/memory_graph.json` | Delete one in **GRAPHE MÉMOIRE**, or all of them with RESET ALL; the previous file is kept once as `memory/memory_graph.backup.json`. |

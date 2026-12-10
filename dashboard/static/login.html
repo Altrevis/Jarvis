@@ -1,217 +1,83 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="__THEME__">
+<html lang="fr" data-theme="__THEME__">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#121110">
-  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="__BG__">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="JARVIS">
-  <title>JARVIS</title>
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="__NAME__">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/favicon.png" type="image/png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch.png">
+  <title>__NAME__ — Connexion</title>
+  <link rel="stylesheet" href="/static/hud.css">
+  <style>__ACCENT__</style>
   <style>
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-    /* The desktop window's typefaces, served by Jarvis itself (config/fonts). */
-    @font-face { font-family: 'Cormorant Garamond'; font-weight: 500; font-display: swap;
-                 src: url('/static/fonts/CormorantGaramond-500.ttf') format('truetype'); }
-    @font-face { font-family: 'Cormorant Garamond'; font-style: italic; font-weight: 400; font-display: swap;
-                 src: url('/static/fonts/CormorantGaramond-400Italic.ttf') format('truetype'); }
-    @font-face { font-family: 'Inter'; font-weight: 400; font-display: swap;
-                 src: url('/static/fonts/Inter-400.ttf') format('truetype'); }
-    @font-face { font-family: 'Inter'; font-weight: 600; font-display: swap;
-                 src: url('/static/fonts/Inter-600.ttf') format('truetype'); }
-    /* Warm black, ivory text, one champagne-gold accent — as on the desktop.
-       data-theme is set by the server from "ui_theme" in api_keys.json. */
-    :root {
-      --bg:     #121110;
-      --card:   #1c1a17;
-      --border: #2f2a24;
-      --accent: #c9a96b;
-      --adim:   #2b2519;
-      --text:   #e6dfd2;
-      --ink:    #f7f2e8;
-      --muted:  #8a8174;
-      --red:    #dd8476;
-      --field:  #100f0d;
-      --field-b: #4a4237;
-      --hint:   #6f675c;
-      --serif:  'Cormorant Garamond', Garamond, Georgia, serif;
-      --sans:   Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-    }
-    :root[data-theme="light"] {
-      --bg:     #f6f2ea;
-      --card:   #fbf9f5;
-      --border: #e3dacb;
-      --accent: #8b6b30;
-      --adim:   #efe5d0;
-      --text:   #2b2620;
-      --ink:    #16120e;
-      --muted:  #7d7366;
-      --red:    #9c3a32;
-      --field:  #fffdf9;
-      --field-b: #cdbfa6;
-      --hint:   #b5ab9d;
-    }
-    html { height: 100%; background: var(--bg); -webkit-text-size-adjust: 100%; }
     /* min-height, not height: with the keyboard open the card may be taller
        than what is left of the screen, and the page has to scroll to it. */
+    html, body { min-height: 100%; }
     body {
-      min-height: 100%;
-      background: var(--bg);
-      color: var(--text);
-      font-family: var(--sans);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
-               calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 26px; min-height: 100vh; min-height: 100dvh;
+      padding: calc(20px + env(safe-area-inset-top)) calc(18px + env(safe-area-inset-right))
+               calc(20px + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left));
     }
-    button, input { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
-    .card {
-      width: 100%;
-      max-width: 340px;           /* was a fixed 340px: wider than a small phone */
-      padding: 44px 36px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 2px;
-      text-align: center;
+    .head { text-align: center; }
+    .wordmark { font-size: 30px; }
+    .sub { margin-top: 4px; }
+    .card { width: 100%; max-width: 360px; padding: 26px 22px; text-align: center; }
+    .hint { color: var(--med); font-size: 13px; margin-bottom: 20px; }
+    .hint strong { color: var(--text); font-weight: 600; }
+    .key {
+      width: 100%; padding: 16px 10px; margin-bottom: 10px;
+      background: var(--input); border: 1px solid var(--border-b); border-radius: 12px;
+      color: var(--white); caret-color: var(--pri); outline: none;
+      font-family: var(--display); font-weight: 700; font-size: 32px;
+      letter-spacing: 0.42em; text-indent: 0.42em; text-align: center; text-transform: uppercase;
+      transition: border-color 0.15s, box-shadow 0.15s;
     }
-    .logo {
-      font-family: var(--serif);
-      font-size: 38px;
-      font-weight: 500;
-      letter-spacing: 10px;
-      color: var(--ink);
-      margin-bottom: 4px;
-    }
-    .logo em { color: var(--accent); font-style: normal; }
-    .sub {
-      font-family: var(--serif);
-      font-style: italic;
-      font-size: 17px;
-      color: var(--accent);
-      margin-bottom: 14px;
-    }
-    .hint {
-      font-size: 12px;
-      color: var(--muted);
-      line-height: 1.55;
-      margin-bottom: 28px;
-    }
-    .key-wrap {
-      position: relative;
-      margin-bottom: 16px;
-    }
-    .key-input {
-      width: 100%;
-      padding: 18px 14px;
-      background: var(--field);
-      border: 1px solid var(--field-b);
-      border-radius: 2px;
-      color: var(--ink);
-      font-size: 34px;
-      font-weight: 500;
-      font-family: var(--serif);
-      text-align: center;
-      letter-spacing: 10px;
-      text-transform: uppercase;
-      outline: none;
-      transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
-      caret-color: var(--accent);
-    }
-    .key-input::placeholder {
-      color: var(--hint);
-      letter-spacing: 6px;
-      font-size: 22px;
-    }
-    .key-input:focus {
-      border-color: var(--accent);
-      box-shadow: 0 0 0 3px var(--adim);
-    }
-    .err {
-      font-size: 12px;
-      color: var(--red);
-      min-height: 18px;
-      margin-bottom: 14px;
-    }
-    .btn {
-      width: 100%;
-      padding: 15px;
-      background: var(--ink);
-      color: var(--bg);
-      font-family: var(--sans);
-      font-size: 11px;
-      font-weight: 600;
-      letter-spacing: 3px;
-      border: none;
-      border-radius: 2px;
-      cursor: pointer;
-      transition: opacity 0.15s, transform 0.1s;
-    }
-    @media (hover: hover) { .btn:hover { opacity: 0.88; } }
-    .btn:active { transform: scale(0.98); }
-    @keyframes shake {
-      0%,100% { transform: translateX(0); }
-      20%,60% { transform: translateX(-7px); }
-      40%,80% { transform: translateX(7px); }
-    }
+    .key::placeholder { color: var(--dim); opacity: 0.6; letter-spacing: 0.3em; font-size: 22px; }
+    .key:focus { border-color: var(--pri); box-shadow: 0 0 0 3px var(--pri-gho), 0 0 18px rgba(var(--pri-rgb), 0.25); }
+    .err { color: var(--red); font-size: 12px; min-height: 18px; margin-bottom: 12px; }
+    .note { color: var(--dim); font-size: 12px; margin-top: 18px; }
+    @keyframes shake { 20%, 60% { transform: translateX(-7px); } 40%, 80% { transform: translateX(7px); } }
     .shake { animation: shake 0.35s ease; }
-    .voice-note {
-      font-size: 10px;
-      color: var(--muted);
-      margin-top: 20px;
-      line-height: 1.6;
-      text-align: left;
-      overflow-wrap: anywhere;
-    }
-    .voice-note code {
-      background: var(--adim);
-      padding: 1px 4px;
-      border-radius: 2px;
-      font-family: monospace;
-      font-size: 9px;
-    }
-    #reconnecting {
-      display: none;
-      color: var(--muted);
-      font-size: 12px;
-      margin-bottom: 16px;
-    }
-    /* ── PHONE ── */
-    @media (max-width: 400px) {
-      .card { padding: 32px 20px; }
-      .logo { font-size: 32px; letter-spacing: 8px; }
-      .hint { margin-bottom: 22px; }
-      .key-input { font-size: 26px; letter-spacing: 8px; padding: 16px 10px; }
-    }
+    @media (max-height: 560px) { .reactor { display: none; } }
   </style>
 </head>
 <body>
+  <div class="head">
+    <div class="wordmark"><b>__NAME_1__</b>__NAME_REST__</div>
+    <div class="caps sub">Remote access</div>
+  </div>
+  <div class="reactor" aria-hidden="true"><i></i><i></i><i></i></div>
+
   <div class="card" id="card">
-    <div class="logo"><em>J</em>ARVIS</div>
-    <div class="sub">Remote Access</div>
-    <p id="reconnecting">Reconnecting…</p>
-    <p class="hint">Press <strong style="color:var(--text)">Remote Control</strong> in the JARVIS desktop app to get a QR code or session key.</p>
-    <div class="key-wrap">
-      <input class="key-input" id="key" type="text" maxlength="6"
-             autocomplete="off" autocorrect="off" spellcheck="false"
-             placeholder="· · · · · ·">
-    </div>
-    <div class="err" id="err"></div>
-    <button class="btn" onclick="doLogin()">CONNECT</button>
-    <p class="voice-note">
-      🎤 <strong style="color:var(--text)">Voice commands:</strong> open
-      <code>chrome://flags</code> on your phone, search
-      <code>Insecure origins treated as secure</code>, add your JARVIS URL, tap Relaunch.
-    </p>
+    <p class="pill warn" id="reconnecting" hidden><span class="dot"></span>Reconnexion…</p>
+    <p class="hint" id="hint">Sur le PC : <strong>Remote Control</strong> dans __NAME__.
+       Scanne le QR code, ou tape la clé de 6 caractères.</p>
+    <input class="key" id="key" type="text" maxlength="6" inputmode="text"
+           autocomplete="one-time-code" autocapitalize="characters" autocorrect="off"
+           spellcheck="false" placeholder="······" aria-label="Clé de session">
+    <div class="err" id="err" aria-live="polite"></div>
+    <button class="btn btn-pri btn-block" id="go">Connecter</button>
+    <p class="note">La clé change à chaque appairage et expire après 10 minutes.</p>
   </div>
 
   <script>
-    // Try auto-reconnect with stored device token (set on first QR login)
-    (async function() {
+    const inp = document.getElementById('key');
+    const err = document.getElementById('err');
+
+    if (new URLSearchParams(location.search).get('e') === 'expired')
+      err.textContent = 'Ce QR code a expiré — NEW KEY sur le PC.';
+
+    // A phone paired before gets back in by itself (token set by the QR code).
+    (async function reconnect() {
       const devTok = localStorage.getItem('jarvis_device_token');
-      if (!devTok) return;
-      document.getElementById('reconnecting').style.display = 'block';
+      if (!devTok) { inp.focus(); return; }
+      document.getElementById('reconnecting').hidden = false;
+      document.getElementById('hint').hidden = true;
       try {
         const r = await fetch('/api/device-login', {
           method: 'POST',
@@ -225,20 +91,20 @@
           location.replace('/');
           return;
         }
-      } catch (_) {}
-      // Device token rejected (server restarted) — clear it and show normal form
-      localStorage.removeItem('jarvis_device_token');
-      document.getElementById('reconnecting').style.display = 'none';
+        // Forgotten by the PC (FORGET PHONES, or unused for 30 days).
+        localStorage.removeItem('jarvis_device_token');
+      } catch (_) { /* PC unreachable: the form stays, CONNECT says so */ }
+      document.getElementById('reconnecting').hidden = true;
+      document.getElementById('hint').hidden = false;
+      inp.focus();
     })();
-
-    const inp = document.getElementById('key');
-    inp.focus();
 
     inp.addEventListener('input', () => {
       inp.value = inp.value.toUpperCase().replace(/[^A-Z2-9]/g, '');
       if (inp.value.length === 6) doLogin();
     });
-    inp.addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
+    document.getElementById('go').addEventListener('click', doLogin);
 
     async function doLogin() {
       const key = inp.value.trim();
@@ -248,21 +114,22 @@
         const r = await fetch('/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ pin: key })
+          body: JSON.stringify({ pin: key }),
         });
         data = await r.json();
-      } catch (e) {
-        document.getElementById('err').textContent = 'Connection error';
+      } catch (_) {
+        err.textContent = 'PC injoignable — JARVIS tourne-t-il sur le PC ?';
         shake(); return;
       }
       if (data.ok && data.token) {
         sessionStorage.setItem('jarvis_key', key);
         sessionStorage.setItem('jarvis_token', data.token);
-        location.href = '/';
+        if (data.device_token) localStorage.setItem('jarvis_device_token', data.device_token);
+        location.replace('/');
       } else {
         inp.value = '';
         inp.focus();
-        document.getElementById('err').textContent = 'Invalid or expired key';
+        err.textContent = 'Clé invalide ou expirée';
         shake();
       }
     }

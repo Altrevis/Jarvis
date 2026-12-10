@@ -18,12 +18,10 @@ import string
 import time
 from pathlib import Path
 
-from memory.config_manager import get_ui_theme
-
 _DEPS_OK = False
 try:
     from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
-    from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
+    from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, Response
     import uvicorn
     _DEPS_OK = True
 except ImportError:
@@ -388,95 +386,237 @@ def _local_ip() -> str:
     return "127.0.0.1"
 
 
+CERTS_DIR = BASE_DIR / "config" / "certs"
+CA_KEY    = CERTS_DIR / "jarvis-ca.key"   # never leaves this PC
+CA_CRT    = CERTS_DIR / "jarvis-ca.crt"   # what the phone installs, once
+TLS_KEY   = CERTS_DIR / "jarvis.key"
+TLS_CRT   = CERTS_DIR / "jarvis.crt"
+
+# The addresses a phone on the same network can reach this PC at. The local
+# authority may only vouch for these: installed on a phone, it can never be
+# used to impersonate a real website, even if its key leaked.
+_LAN_NETS = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8")
+_LEAF_DAYS  = 397    # under every platform's limit for a server certificate
+_RENEW_DAYS = 30     # re-issued this long before it expires — silently, the
+                     # phone trusts the authority, not this one certificate
+
+
+def _write_private(path: Path, data: bytes) -> None:
+    path.write_bytes(data)
+    try:
+        import os as _os
+        _os.chmod(path, 0o600)   # best effort — largely a no-op on Windows
+    except Exception:
+        pass
+
+
 def _ensure_certs() -> bool:
     """
-    Make sure config/certs holds a TLS key pair, generating a self-signed one the
-    first time the dashboard runs.
+    Make sure config/certs holds a TLS pair the phone can trust, creating it
+    the first time the dashboard runs.
 
-    The pair is deliberately NOT shipped in the repository. A private key that
-    every user downloads is the same as having no private key at all: anyone can
-    present a certificate that matches it. Generating locally gives each install
-    its own key, costs about a second, and happens exactly once.
+    Two levels, like any HTTPS site:
+      • a local certificate authority, made once per install (jarvis-ca.*).
+        The phone installs its certificate one time; from then on the page is
+        a real secure origin — no warning, the microphone works, and the
+        browser lets the page be installed as an app (a self-signed
+        certificate never allows that: Chrome refuses the service worker).
+        It is name-constrained to private network addresses.
+      • the server's own certificate (jarvis.*), signed by that authority for
+        localhost and the PC's current LAN address. Re-issued by itself when
+        the address changes or the end of its validity nears.
 
-    Returns True when a usable pair exists afterwards; False leaves the caller on
-    plain HTTP, which still works — the QR code simply encodes http:// instead.
+    Nothing of this ships in the repository: a private key every user
+    downloads is no private key at all.
+
+    Returns True when a usable pair exists afterwards; False leaves the caller
+    on plain HTTP, which still works as a page but cannot be installed.
     """
-    certs = BASE_DIR / "config" / "certs"
-    key_p = certs / "jarvis.key"
-    crt_p = certs / "jarvis.crt"
-    if key_p.exists() and crt_p.exists():
-        return True
-
     try:
         import datetime
         import ipaddress
         from cryptography import x509
         from cryptography.hazmat.primitives import hashes, serialization
         from cryptography.hazmat.primitives.asymmetric import rsa
-        from cryptography.x509.oid import NameOID
+        from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
     except ImportError:
         print("[Dashboard] cryptography not installed — serving over plain HTTP.")
         print("[Dashboard] For HTTPS run:  pip install cryptography")
-        return False
+        return TLS_KEY.exists() and TLS_CRT.exists()
+
+    now = datetime.datetime.now(datetime.timezone.utc)
+    pem = serialization.Encoding.PEM
+
+    def _key_bytes(k) -> bytes:
+        return k.private_bytes(encoding=pem,
+                               format=serialization.PrivateFormat.TraditionalOpenSSL,
+                               encryption_algorithm=serialization.NoEncryption())
 
     try:
-        certs.mkdir(parents=True, exist_ok=True)
+        CERTS_DIR.mkdir(parents=True, exist_ok=True)
+
+        # ── the authority, once ──────────────────────────────────────────────
+        ca_key = ca_crt = None
+        if CA_KEY.exists() and CA_CRT.exists():
+            try:
+                ca_key = serialization.load_pem_private_key(CA_KEY.read_bytes(), None)
+                ca_crt = x509.load_pem_x509_certificate(CA_CRT.read_bytes())
+            except Exception:
+                ca_key = ca_crt = None
+        if ca_crt is None:
+            ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+            ca_name = x509.Name([
+                x509.NameAttribute(NameOID.COMMON_NAME, "JARVIS Local CA"),
+                x509.NameAttribute(NameOID.ORGANIZATION_NAME, "JARVIS"),
+            ])
+            ca_crt = (
+                x509.CertificateBuilder()
+                .subject_name(ca_name)
+                .issuer_name(ca_name)
+                .public_key(ca_key.public_key())
+                .serial_number(x509.random_serial_number())
+                .not_valid_before(now - datetime.timedelta(days=1))
+                .not_valid_after(now + datetime.timedelta(days=3650))
+                .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+                .add_extension(x509.KeyUsage(
+                    digital_signature=True, key_cert_sign=True, crl_sign=True,
+                    content_commitment=False, key_encipherment=False,
+                    data_encipherment=False, key_agreement=False,
+                    encipher_only=False, decipher_only=False), critical=True)
+                .add_extension(x509.NameConstraints(
+                    permitted_subtrees=[x509.DNSName("localhost")]
+                    + [x509.IPAddress(ipaddress.IPv4Network(n)) for n in _LAN_NETS],
+                    excluded_subtrees=None), critical=True)
+                .add_extension(x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()),
+                               critical=False)
+                .sign(ca_key, hashes.SHA256())
+            )
+            _write_private(CA_KEY, _key_bytes(ca_key))
+            CA_CRT.write_bytes(ca_crt.public_bytes(pem))
+            # A new authority makes every older server certificate worthless.
+            TLS_CRT.unlink(missing_ok=True)
+            print(f"[Dashboard] Created this PC's local certificate authority: {CA_CRT}")
+
+        # ── the server certificate, whenever it no longer fits ──────────────
+        lan = _local_ip()
+        if _leaf_fits(ca_crt, lan, now):
+            return True
+
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-
-        who = x509.Name([
-            x509.NameAttribute(NameOID.COMMON_NAME, "JARVIS Dashboard"),
-            x509.NameAttribute(NameOID.ORGANIZATION_NAME, "JARVIS"),
-        ])
-
-        # The SAN has to cover every address the phone might use: the LAN IP the
-        # QR code encodes, plus localhost when testing on the machine itself.
         alt = [x509.DNSName("localhost"),
                x509.IPAddress(ipaddress.IPv4Address("127.0.0.1"))]
-        try:
-            lan = _local_ip()
-            if not lan.startswith("127."):
-                alt.append(x509.IPAddress(ipaddress.IPv4Address(lan)))
-        except Exception:
-            pass          # no LAN address resolvable — localhost entries still work
-
-        # Timezone-aware UTC: datetime.utcnow() is deprecated from Python 3.12 on,
-        # and the builder normalises aware values to UTC itself.
-        now = datetime.datetime.now(datetime.timezone.utc)
+        if not lan.startswith("127."):
+            alt.append(x509.IPAddress(ipaddress.IPv4Address(lan)))
         cert = (
             x509.CertificateBuilder()
-            .subject_name(who)
-            .issuer_name(who)
+            .subject_name(x509.Name([
+                x509.NameAttribute(NameOID.COMMON_NAME, "JARVIS Dashboard"),
+                x509.NameAttribute(NameOID.ORGANIZATION_NAME, "JARVIS"),
+            ]))
+            .issuer_name(ca_crt.subject)
             .public_key(key.public_key())
             .serial_number(x509.random_serial_number())
             .not_valid_before(now - datetime.timedelta(days=1))
-            .not_valid_after(now + datetime.timedelta(days=3650))
+            .not_valid_after(now + datetime.timedelta(days=_LEAF_DAYS))
             .add_extension(x509.SubjectAlternativeName(alt), critical=False)
             .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-            .sign(key, hashes.SHA256())
+            .add_extension(x509.KeyUsage(
+                digital_signature=True, key_encipherment=True, key_cert_sign=False,
+                crl_sign=False, content_commitment=False, data_encipherment=False,
+                key_agreement=False, encipher_only=False, decipher_only=False), critical=True)
+            .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),
+                           critical=False)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()),
+                           critical=False)
+            .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(
+                ca_key.public_key()), critical=False)
+            .sign(ca_key, hashes.SHA256())
         )
-
-        key_p.write_bytes(key.private_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PrivateFormat.TraditionalOpenSSL,
-            encryption_algorithm=serialization.NoEncryption(),
-        ))
-        crt_p.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-
-        try:
-            import os as _os
-            _os.chmod(key_p, 0o600)   # best effort — largely a no-op on Windows
-        except Exception:
-            pass
-
-        print(f"[Dashboard] Generated a self-signed certificate for this machine: {certs}")
+        _write_private(TLS_KEY, _key_bytes(key))
+        TLS_CRT.write_bytes(cert.public_bytes(pem))
+        print(f"[Dashboard] Issued the server certificate for {lan} (valid {_LEAF_DAYS} days).")
         return True
     except Exception as e:
-        print(f"[Dashboard] Certificate generation failed ({e}) — serving over plain HTTP.")
+        print(f"[Dashboard] Certificate setup failed ({e}).")
+        if TLS_KEY.exists() and TLS_CRT.exists():
+            return True
+        print("[Dashboard] Serving over plain HTTP.")
         return False
+
+
+def _leaf_fits(ca_crt, lan: str, now) -> bool:
+    """True if jarvis.crt was signed by `ca_crt`, covers `lan` and is not
+    about to expire. A certificate from before the local authority existed
+    (self-signed) does not fit and is replaced."""
+    import datetime
+    import ipaddress
+    from cryptography import x509
+    if not (TLS_KEY.exists() and TLS_CRT.exists()):
+        return False
+    try:
+        leaf = x509.load_pem_x509_certificate(TLS_CRT.read_bytes())
+        leaf.verify_directly_issued_by(ca_crt)
+        if leaf.not_valid_after_utc - now < datetime.timedelta(days=_RENEW_DAYS):
+            return False
+        if lan.startswith("127."):
+            return True
+        ips = leaf.extensions.get_extension_for_class(
+            x509.SubjectAlternativeName).value.get_values_for_type(x509.IPAddress)
+        return ipaddress.IPv4Address(lan) in ips
+    except Exception:
+        return False
+
+
+def ca_fingerprint() -> str:
+    """Short SHA-256 fingerprint of the local authority — shown on the PC and
+    on the phone, so the certificate installed is the one this PC made."""
+    try:
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes
+        fp = x509.load_pem_x509_certificate(CA_CRT.read_bytes()).fingerprint(hashes.SHA256())
+        return ":".join(f"{b:02X}" for b in fp[:6])
+    except Exception:
+        return ""
 
 
 def _read(name: str) -> str:
     return (STATIC_DIR / name).read_text(encoding="utf-8")
+
+
+# ── Paired phones ─────────────────────────────────────────────────────────────
+# An installed app is opened again after the PC restarted JARVIS; it has to
+# get back in on its own, so the phones paired by QR code outlive the process.
+# Only a hash of each phone's token is written: the file alone cannot be used
+# to connect. A phone not seen for DEVICE_TTL is forgotten; Remote Control →
+# FORGET PHONES on the PC forgets them all.
+DEVICES_FILE = BASE_DIR / "config" / "remote_devices.json"
+DEVICE_TTL   = 30 * 86400
+
+
+def _device_id(dev_tok: str) -> str:
+    return hashlib.sha256(dev_tok.encode("utf-8")).hexdigest()
+
+
+def _load_devices() -> dict[str, dict]:
+    try:
+        import json as _json
+        data = _json.loads(DEVICES_FILE.read_text(encoding="utf-8"))
+        now = time.time()
+        return {k: v for k, v in data.items()
+                if isinstance(v, dict) and v.get("session_key")
+                and now - float(v.get("last_seen", 0)) < DEVICE_TTL}
+    except Exception:
+        return {}
+
+
+def _save_devices(devices: dict[str, dict]) -> None:
+    try:
+        import json as _json
+        tmp = DEVICES_FILE.with_suffix(".tmp")
+        _write_private(tmp, _json.dumps(devices, indent=2).encode("utf-8"))
+        tmp.replace(DEVICES_FILE)
+    except Exception as e:
+        print(f"[Dashboard] Could not save paired phones: {e}")
 
 
 # ── DashboardServer ───────────────────────────────────────────────────────────
@@ -495,12 +635,67 @@ class DashboardServer:
         self._wake_callback               = None
         self._connect_callback            = None
         self._pending_keys: dict[str, float] = {}
-        self._device_sessions: dict[str, dict] = {}  # device_token → {session_key}
+        # sha256(device_token) → {session_key, created, last_seen}; kept on disk
+        self._device_sessions: dict[str, dict] = _load_devices()
         self._phone_audio_queue: asyncio.Queue    = asyncio.Queue(maxsize=200)
         self._uploads_dir                 = UPLOADS_DIR
-        self._login_html                  = _read("login.html")
-        self._app_html                    = _read("app.html")
+        self._state                       = "sleeping"   # last status broadcast
+        self._started                     = time.time()
+        self._loop                        = None         # set by serve()
         self.app                          = self._build_app()
+
+    # ── pages ─────────────────────────────────────────────────────────────
+
+    def _page(self, name: str) -> "HTMLResponse":
+        """A page of static/, filled in for this PC: theme, accent, name.
+        Read on every request, so a colour changed in Customise shows on the
+        phone at its next load, without restarting anything."""
+        from dashboard import pwa
+        pal = pwa.palette()
+        who = pwa.assistant_name()
+        html = (_read(name)
+                .replace("__THEME__", pal["theme"])
+                .replace("__BG__", pal["bg"])
+                .replace("__ACCENT__", pwa.accent_css(pal))
+                .replace("__NAME__", who)
+                .replace("__NAME_1__", who[:1])       # the wordmark: first letter lit
+                .replace("__NAME_REST__", who[1:])
+                .replace("__IP__", self._ip)
+                .replace("__PORT__", str(self._port)))
+        # Never kept by the browser: the app must come from the running PC.
+        return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+
+    # ── paired phones (called from the Qt thread too) ─────────────────────
+
+    def device_count(self) -> int:
+        return len(self._device_sessions)
+
+    def revoke_devices(self) -> int:
+        """Forget every paired phone. The sessions open right now end too —
+        a lost phone is out at once — and the next launch asks for a key."""
+        count = len(self._device_sessions)
+        self._device_sessions = {}
+        _save_devices({})
+        self._tokens = set()
+        self._token_keys = {}
+        loop = self._loop
+        if loop is not None and loop.is_running():
+            asyncio.run_coroutine_threadsafe(self._close_clients(), loop)
+        return count
+
+    async def _close_clients(self) -> None:
+        for ws in list(self._clients):
+            try:
+                await ws.close(code=4001)
+            except Exception:
+                pass
+        self._clients.clear()
+
+    def _pair_device(self, dev_tok: str, session_key: str) -> None:
+        now = time.time()
+        self._device_sessions[_device_id(dev_tok)] = {
+            "session_key": session_key, "created": now, "last_seen": now}
+        _save_devices(self._device_sessions)
 
     # ── one-time key management ───────────────────────────────────────────
 
@@ -513,8 +708,7 @@ class DashboardServer:
 
     @staticmethod
     def _ssl_enabled() -> bool:
-        certs = BASE_DIR / "config" / "certs"
-        return (certs / "jarvis.key").exists() and (certs / "jarvis.crt").exists()
+        return TLS_KEY.exists() and TLS_CRT.exists()
 
     def get_url(self) -> str:
         proto = "https" if self._ssl_enabled() else "http"
@@ -551,6 +745,11 @@ class DashboardServer:
     # ── broadcast ────────────────────────────────────────────────────────
 
     async def broadcast(self, msg: dict) -> None:
+        # Every message gets a time: a phone that reconnects is sent the
+        # history again and uses (type, time, text) to skip what it has shown.
+        msg.setdefault("ts", time.time())
+        if msg.get("type") == "status":
+            self._state = msg.get("state", self._state)
         self._history.append(msg)
         if len(self._history) > 300:
             self._history = self._history[-300:]
@@ -594,20 +793,80 @@ class DashboardServer:
             return FileResponse(str(path), media_type="font/ttf",
                                 headers={"Cache-Control": "public, max-age=604800"})
 
+        # The look shared by every page (palette, type, cards, buttons).
+        @app.get("/static/hud.css")
+        async def serve_css():
+            return FileResponse(str(STATIC_DIR / "hud.css"), media_type="text/css",
+                                headers={"Cache-Control": "no-cache"})
+
+        # ── Installable app (PWA) ─────────────────────────────────────────────
+
+        @app.get("/manifest.webmanifest")
+        async def manifest():
+            from dashboard import pwa
+            return JSONResponse(pwa.manifest(), media_type="application/manifest+json",
+                                headers={"Cache-Control": "no-cache"})
+
+        @app.get("/sw.js")
+        async def service_worker():
+            # At the root, so its scope is the whole app. no-cache: the phone
+            # checks for a new version every time the app opens.
+            return FileResponse(str(STATIC_DIR / "sw.js"),
+                                media_type="application/javascript",
+                                headers={"Cache-Control": "no-cache"})
+
+        @app.get("/icons/{name}.png")
+        async def icon(name: str):
+            from dashboard import pwa
+            png = pwa.icon_png(name)
+            if png is None:
+                return JSONResponse({"error": "not found"}, status_code=404)
+            return Response(png, media_type="image/png",
+                            headers={"Cache-Control": "no-cache"})
+
+        @app.get("/offline", response_class=HTMLResponse)
+        async def offline_page():
+            # Kept by the service worker and shown when the PC does not answer.
+            return self._page("offline.html")
+
+        @app.get("/jarvis-ca.crt")
+        async def ca_certificate():
+            # The local authority's certificate — public by nature, it holds no
+            # secret. Installed once on the phone, it makes this origin trusted.
+            if not CA_CRT.exists():
+                return JSONResponse({"error": "HTTPS is off on this PC"}, status_code=404)
+            return FileResponse(str(CA_CRT), media_type="application/x-x509-ca-cert",
+                                filename="jarvis-ca.crt")
+
+        @app.get("/api/ping")
+        async def ping():
+            # Is JARVIS running on the PC? Asked by the "PC offline" screen.
+            return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+
+        @app.get("/api/status")
+        async def status(req: Request):
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            out = {"state": self._state, "uptime": int(time.time() - self._started),
+                   "https": self._ssl_enabled(), "ca": ca_fingerprint()}
+            try:
+                import psutil
+                out["cpu"] = round(psutil.cpu_percent(interval=None))
+                out["ram"] = round(psutil.virtual_memory().percent)
+            except Exception:
+                pass
+            return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
         @app.get("/login", response_class=HTMLResponse)
         async def login_page():
-            return HTMLResponse(self._login_html.replace("__THEME__", get_ui_theme()))
+            return self._page("login.html")
 
         @app.get("/", response_class=HTMLResponse)
         async def index():
             # Auth is handled client-side via sessionStorage bearer token.
             # Server-side header auth can't work here because browser navigations
             # don't send custom headers (location.href doesn't carry Authorization).
-            html = (self._app_html
-                    .replace("__IP__", self._ip)
-                    .replace("__PORT__", str(self._port))
-                    .replace("__THEME__", get_ui_theme()))
-            return HTMLResponse(html)
+            return self._page("app.html")
 
         @app.post("/login")
         async def login(req: Request):
@@ -620,13 +879,18 @@ class DashboardServer:
                 self._tokens.add(tok)
                 self._token_keys[tok] = entered
                 self._aes_key(entered)                   # pre-derive & cache
+                # A key typed by hand pairs the phone too: on an iPhone the
+                # installed app does not share Safari's storage, so this is
+                # how it gets paired — and reconnects by itself afterwards.
+                dev_tok = secrets.token_urlsafe(32)
+                self._pair_device(dev_tok, entered)
                 if self._connect_callback:
                     self._connect_callback()
                 asyncio.create_task(self.broadcast(
                     {"type": "sys", "text": "Remote connection established."}
                 ))
                 # Bearer token in response body — no cookies needed (works on any browser/HTTP)
-                return JSONResponse({"ok": True, "token": tok})
+                return JSONResponse({"ok": True, "token": tok, "device_token": dev_tok})
             return JSONResponse({"ok": False, "error": "Invalid or expired key"},
                                 status_code=401)
 
@@ -635,16 +899,8 @@ class DashboardServer:
             """QR code target — validates one-time key, creates session, redirects phone."""
             now = time.time()
             if not key or key not in self._pending_keys or self._pending_keys[key] <= now:
-                return HTMLResponse("""<!DOCTYPE html>
-<html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width">
-<style>
-  body{background:#07090f;color:#dde3ed;font-family:sans-serif;
-       display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center}
-  h2{color:#f87171;margin-bottom:12px}p{color:#5e6a7e;font-size:14px}
-</style></head>
-<body><div><h2>Link Expired</h2>
-<p>Press <strong style="color:#dde3ed">Remote Control</strong> in JARVIS to get a new QR code.</p>
-</div></body></html>""")
+                from fastapi.responses import RedirectResponse
+                return RedirectResponse("/login?e=expired", status_code=303)
 
             del self._pending_keys[key]
             tok     = secrets.token_urlsafe(32)
@@ -652,7 +908,7 @@ class DashboardServer:
             self._tokens.add(tok)
             self._token_keys[tok] = key
             self._aes_key(key)
-            self._device_sessions[dev_tok] = {"session_key": key}
+            self._pair_device(dev_tok, key)
 
             if self._connect_callback:
                 self._connect_callback()
@@ -660,22 +916,21 @@ class DashboardServer:
                 {"type": "sys", "text": "Remote connection established via QR code."}
             ))
 
+            # The tokens are only url-safe characters, so they sit in the
+            # script as they are. The page itself is a dark screen for 0.3 s.
+            from dashboard import pwa
+            bg = pwa.palette()["bg"]
             return HTMLResponse(f"""<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width">
-<style>
-  body{{background:#07090f;color:#dde3ed;font-family:sans-serif;
-       display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center}}
-  p{{color:#5e6a7e;font-size:14px}}
-</style></head>
-<body>
+<meta name="theme-color" content="{bg}"><title>JARVIS</title></head>
+<body style="background:{bg};margin:0">
 <script>
   sessionStorage.setItem('jarvis_token','{tok}');
   sessionStorage.setItem('jarvis_key','{key}');
   localStorage.setItem('jarvis_device_token','{dev_tok}');
-  setTimeout(function(){{location.replace('/')}},400);
+  location.replace('/');
 </script>
-<p>Connecting to JARVIS…</p>
-</body></html>""")
+</body></html>""", headers={"Cache-Control": "no-store"})
 
         @app.post("/api/device-login")
         async def device_login_ep(req: Request):
@@ -685,9 +940,12 @@ class DashboardServer:
             except Exception:
                 return JSONResponse({"ok": False}, status_code=400)
             dev_tok = (body.get("device_token") or "").strip()
-            if not dev_tok or dev_tok not in self._device_sessions:
+            dev = self._device_sessions.get(_device_id(dev_tok)) if dev_tok else None
+            if not dev:
                 return JSONResponse({"ok": False}, status_code=401)
-            session_key = self._device_sessions[dev_tok]["session_key"]
+            session_key = dev["session_key"]
+            dev["last_seen"] = time.time()
+            _save_devices(self._device_sessions)
             tok = secrets.token_urlsafe(32)
             self._tokens.add(tok)
             self._token_keys[tok] = session_key
@@ -699,14 +957,25 @@ class DashboardServer:
             ))
             return JSONResponse({"ok": True, "token": tok, "key": session_key})
 
+        @app.post("/api/forget-device")
+        async def forget_device(req: Request):
+            """The phone unpairs itself (menu → Forget this phone)."""
+            if not _auth(req):
+                return JSONResponse({"error": "Unauthorized"}, status_code=401)
+            try:
+                dev_tok = ((await req.json()).get("device_token") or "").strip()
+            except Exception:
+                dev_tok = ""
+            if dev_tok and self._device_sessions.pop(_device_id(dev_tok), None):
+                _save_devices(self._device_sessions)
+            return JSONResponse({"ok": True})
+
         @app.post("/api/revoke-devices")
         async def revoke_devices(req: Request):
             """Invalidate all persistent device tokens (admin action)."""
             if not _auth(req):
                 return JSONResponse({"error": "Unauthorized"}, status_code=401)
-            count = len(self._device_sessions)
-            self._device_sessions.clear()
-            return JSONResponse({"ok": True, "revoked": count})
+            return JSONResponse({"ok": True, "revoked": self.revoke_devices()})
 
         @app.post("/api/command")
         async def command(req: Request):
@@ -898,8 +1167,7 @@ class DashboardServer:
         """Second HTTPS server on port+1 sharing the same app and in-memory state.
         Chrome HTTPS-upgrades any bare IP:PORT the user types, so this port also needs TLS.
         User types IP:8001 → Chrome tries https → self-signed cert warning → accept once → done."""
-        ssl_key  = BASE_DIR / "config" / "certs" / "jarvis.key"
-        ssl_cert = BASE_DIR / "config" / "certs" / "jarvis.crt"
+        ssl_key, ssl_cert = TLS_KEY, TLS_CRT
         port = self._port + 1
         asyncio.get_event_loop().run_in_executor(None, _ensure_network_access, port)
         cfg = uvicorn.Config(
@@ -914,13 +1182,14 @@ class DashboardServer:
             print("[Dashboard] fastapi/uvicorn not installed — dashboard disabled.")
             print("[Dashboard] Run:  pip install fastapi 'uvicorn[standard]' cryptography")
             return
+        self._loop = asyncio.get_running_loop()
 
-        # Generate the TLS pair on first run so no private key ships in the repo.
+        # The local authority and the server certificate: made on the first
+        # run, re-issued when the PC's address changes (no key in the repo).
         _ensure_certs()
 
         use_ssl  = self._ssl_enabled()
-        ssl_key  = BASE_DIR / "config" / "certs" / "jarvis.key"
-        ssl_cert = BASE_DIR / "config" / "certs" / "jarvis.crt"
+        ssl_key, ssl_cert = TLS_KEY, TLS_CRT
 
         port = _pick_port(PORT, need_alias=use_ssl)
         if port is None:

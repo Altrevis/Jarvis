@@ -658,6 +658,7 @@ class JarvisLive:
         self.ui.ptt_hold          = self._on_ptt
         self.ui.on_text_command   = self._on_text_command
         self.ui.on_remote_clicked = self._make_remote_key
+        self.ui.on_forget_devices = self._forget_remote_devices
         self.ui.on_interrupt      = self.interrupt
         self.ui.on_voice_change   = self._on_voice_change     # voice picker → rebuild session
         self.ui.on_audio_device_change = self._on_audio_device_change
@@ -1049,6 +1050,15 @@ class JarvisLive:
         url    = self._dashboard.get_url()
         manual = self._dashboard.get_manual_url()
         return url, key, f"{url}/auto-login?key={key}", manual
+
+    def _forget_remote_devices(self) -> int:
+        """Remote Control → FORGET PHONES: every paired phone (and installed
+        app) has to scan a new QR code. Returns how many were forgotten."""
+        if self._dashboard is None:
+            return 0
+        n = self._dashboard.revoke_devices()
+        self.ui.write_log(f"SYS: Remote — {n} paired phone(s) forgotten.")
+        return n
 
     def _on_text_command(self, text: str):
         if text.strip().lower() == "/compact":

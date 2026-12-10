@@ -1,587 +1,641 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="__THEME__">
+<html lang="fr" data-theme="__THEME__">
 <head>
   <meta charset="UTF-8">
   <!-- viewport-fit=cover: the page may use the whole screen, notch included
-       (the safe-area paddings below keep text clear of it);
-       interactive-widget: on Chrome for Android the keyboard shrinks the page
-       instead of covering the footer. -->
+       (the safe-area paddings keep text clear of it); interactive-widget: on
+       Chrome for Android the keyboard shrinks the page instead of covering
+       the footer. -->
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
-  <!-- Added to the home screen, it opens full screen, like an app. -->
-  <meta name="theme-color" content="#121110">
-  <meta name="mobile-web-app-capable" content="yes">
+  <!-- Installable app: manifest + icons here, service worker registered below. -->
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="__BG__">
+  <link rel="icon" href="/icons/favicon.png" type="image/png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="JARVIS">
-  <title>JARVIS Dashboard</title>
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="__NAME__">
+  <title>__NAME__</title>
+  <link rel="stylesheet" href="/static/hud.css">
+  <style>__ACCENT__</style>
   <script src="/static/crypto.js"></script>
   <style>
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-    /* The desktop window's typefaces, served by Jarvis itself (config/fonts). */
-    @font-face { font-family: 'Cormorant Garamond'; font-weight: 500; font-display: swap;
-                 src: url('/static/fonts/CormorantGaramond-500.ttf') format('truetype'); }
-    @font-face { font-family: 'Inter'; font-weight: 400; font-display: swap;
-                 src: url('/static/fonts/Inter-400.ttf') format('truetype'); }
-    @font-face { font-family: 'Inter'; font-weight: 600; font-display: swap;
-                 src: url('/static/fonts/Inter-600.ttf') format('truetype'); }
-    /* Warm black, ivory text, one champagne-gold accent — as on the desktop.
-       data-theme is set by the server from "ui_theme" in api_keys.json. */
-    :root {
-      --bg:      #121110;
-      --surface: #1c1a17;
-      --border:  #2f2a24;
-      --accent:  #c9a96b;
-      --adim:    #2b2519;
-      --text:    #e6dfd2;
-      --ink:     #f7f2e8;
-      --muted:   #8a8174;
-      --green:   #8fb89b;
-      --gdim:    #1b2620;
-      --red:     #dd8476;
-      --rdim:    #2b1916;
-      --field:   #100f0d;
-      --field-b: #4a4237;
-      --jborder: #4a3f2a;
-      --serif:   'Cormorant Garamond', Garamond, Georgia, serif;
-      --sans:    Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-    }
-    :root[data-theme="light"] {
-      --bg:      #f6f2ea;
-      --surface: #fbf9f5;
-      --border:  #e3dacb;
-      --accent:  #8b6b30;
-      --adim:    #efe5d0;
-      --text:    #2b2620;
-      --ink:     #16120e;
-      --muted:   #7d7366;
-      --green:   #4d7559;
-      --gdim:    #e8efe8;
-      --red:     #9c3a32;
-      --rdim:    #f5e5e1;
-      --field:   #fffdf9;
-      --field-b: #cdbfa6;
-      --jborder: #e0cfa8;
-    }
-    html, body {
-      height: 100%; background: var(--bg); color: var(--text);
-      font-family: var(--sans);
-      display: flex; flex-direction: column; overflow: hidden;
-      -webkit-text-size-adjust: 100%;
-    }
-    /* --app-h is the visible height, kept by the script at the end of the page:
-       on a phone 100% stays the full screen while the keyboard covers its
-       bottom, and the footer went under the keyboard. */
-    body { height: var(--app-h, 100%); }
-    button, label, input { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+    html, body { height: 100%; overflow: hidden; }
+    /* --app-h is the visible height, kept by fitViewport() below: on a phone
+       100% stays the full screen while the keyboard covers its bottom. */
+    body { height: var(--app-h, 100%); display: flex; flex-direction: column; }
 
-    /* ── HEADER ── */
-    header {
-      flex-shrink: 0; display: flex; align-items: center; gap: 10px;
-      padding: calc(12px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
-               12px calc(16px + env(safe-area-inset-left));
-      border-bottom: 1px solid var(--border);
-      background: var(--bg);
-      min-width: 0;
+    /* ── TOP BAR ── */
+    .top {
+      flex-shrink: 0; display: flex; align-items: center; gap: 8px;
+      padding: calc(10px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right))
+               10px calc(16px + env(safe-area-inset-left));
+      background: linear-gradient(var(--dark), rgba(6, 16, 29, 0));
     }
-    .logo { font-family: var(--serif); font-size: 22px; font-weight: 500; letter-spacing: 5px; color: var(--ink); }
-    .logo em { color: var(--accent); font-style: normal; }
-    .pill {
-      display: flex; align-items: center; gap: 6px; padding: 4px 11px; white-space: nowrap;
-      border-radius: 99px; background: var(--surface); border: 1px solid var(--border);
-      font-size: 10px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase;
-      color: var(--muted); transition: all 0.3s;
-    }
-    .pill.on { background: var(--gdim); border-color: var(--green); color: var(--green); }
-    .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); transition: background 0.3s; }
-    .pill.on .dot { background: var(--green); animation: blink 2s infinite; }
-    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.4} }
+    :root[data-theme="light"] .top { background: linear-gradient(var(--dark), rgba(245, 249, 252, 0)); }
+    .top .wordmark { font-size: 17px; letter-spacing: 0.3em; }
     .spacer { flex: 1; }
-    .enc-badge {
-      font-size: 9px; font-weight: 700; letter-spacing: 1.5px; padding: 3px 8px;
-      border-radius: 4px; display: none; white-space: nowrap;
+    .icon-btn { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center;
+                color: var(--med); border: 1px solid transparent; }
+    .icon-btn:active { background: var(--pri-gho); }
+    .lock { color: var(--green); display: grid; place-items: center; }
+    .lock.off { color: var(--red); }
+    .lock svg.i { width: 16px; height: 16px; }
+
+    /* ── CORE: the globe, the state, the PC ── */
+    .core {
+      flex-shrink: 0; display: flex; align-items: center; gap: 14px;
+      margin: 2px calc(12px + env(safe-area-inset-right)) 8px calc(12px + env(safe-area-inset-left));
+      padding: 12px 14px;
     }
-    .enc-badge.on  { display: block; background: var(--gdim); border: 1px solid var(--green); color: var(--green); }
-    .enc-badge.off { display: block; background: var(--rdim); border: 1px solid var(--red); color: var(--red); }
-    .url { font-size: 10px; letter-spacing: 1px; color: var(--muted); padding: 4px 9px; background: var(--surface); border: 1px solid var(--border); border-radius: 2px; white-space: nowrap; }
+    #globe { width: 104px; height: 104px; flex-shrink: 0; }
+    .core-info { flex: 1; min-width: 0; }
+    .state { font-family: var(--display); font-weight: 700; font-size: 26px; line-height: 1.05;
+             letter-spacing: 0.12em; text-transform: uppercase; color: var(--white); margin: 2px 0 8px; }
+    .state.sleeping { color: var(--acc2); }
+    .state.lost     { color: var(--red); }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .stat .v { font-family: var(--display); font-weight: 700; font-size: 16px; color: var(--text); }
+    .stat .k { font-family: var(--display); font-weight: 600; font-size: 10px; letter-spacing: 0.16em;
+               text-transform: uppercase; color: var(--dim); }
+    .stat .bar { height: 3px; border-radius: 2px; background: var(--panel2); margin-top: 3px; overflow: hidden; }
+    .stat .bar span { display: block; height: 100%; width: 0; background: var(--pri);
+                      box-shadow: 0 0 6px var(--pri); transition: width 0.6s; }
+    .btn-wake { margin-top: 10px; min-height: 36px; font-size: 12px; padding: 0 14px; }
 
     /* ── FEED ── */
     main {
       flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
-      padding: 14px calc(16px + env(safe-area-inset-right)) 8px calc(16px + env(safe-area-inset-left));
+      padding: 4px calc(12px + env(safe-area-inset-right)) 10px calc(12px + env(safe-area-inset-left));
       display: flex; flex-direction: column; gap: 10px;
+      -webkit-mask-image: linear-gradient(transparent, #000 14px);
+              mask-image: linear-gradient(transparent, #000 14px);
     }
     main::-webkit-scrollbar { width: 3px; }
     main::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
     /* pre-wrap: a reply's line breaks show; anywhere: a long path or URL wraps
        inside its bubble instead of running off the screen. */
-    .msg { max-width: 82%; padding: 10px 14px; border-radius: 4px; font-size: 14px; line-height: 1.55; animation: pop 0.18s ease;
-           white-space: pre-wrap; overflow-wrap: anywhere; }
-    @keyframes pop { from { opacity:0; transform:translateY(4px); } }
-    .msg-j   { align-self:flex-start; background:var(--adim);   border:1px solid var(--jborder);    border-bottom-left-radius:0; }
-    .msg-u   { align-self:flex-end;   background:var(--surface); border:1px solid var(--border);   border-bottom-right-radius:0; }
-    .msg-sys { align-self:center; font-size:11px; color:var(--muted); padding:2px 0; background:transparent; border:none; letter-spacing:0.3px; }
-    .lbl { font-size:9px; font-weight:700; letter-spacing:2px; text-transform:uppercase; opacity:0.45; margin-bottom:4px; }
-    .msg-j .lbl { color:var(--accent); }
-    .msg-u .lbl { color:var(--muted); text-align:right; }
+    .msg { max-width: 88%; padding: 10px 13px; border-radius: 14px; font-size: 15px; line-height: 1.5;
+           white-space: pre-wrap; overflow-wrap: anywhere; animation: pop 0.18s ease; }
+    @keyframes pop { from { opacity: 0; transform: translateY(4px); } }
+    .msg .lbl { font-family: var(--display); font-weight: 700; font-size: 11px; letter-spacing: 0.2em;
+                text-transform: uppercase; margin-bottom: 2px; white-space: normal; }
+    .msg-j { align-self: flex-start; background: var(--glass); border: 1px solid var(--border);
+             border-left: 2px solid var(--pri); border-top-left-radius: 4px; color: var(--text); }
+    .msg-j .lbl { color: var(--pri); }
+    .msg-u { align-self: flex-end; background: var(--pri-gho); border: 1px solid var(--pri-dim);
+             border-top-right-radius: 4px; color: var(--white); }
+    .msg-u .lbl { color: var(--med); text-align: right; }
+    .msg-sys { align-self: center; max-width: 92%; padding: 2px 0; font-size: 11.5px; color: var(--dim);
+               text-align: center; display: flex; gap: 6px; align-items: baseline; }
+    .msg-sys::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: var(--pri-dim);
+                       flex-shrink: 0; transform: translateY(-1px); }
 
-    /* ── FILE CARD ── */
-    .msg-file {
-      align-self: flex-end;
-      background: var(--surface); border: 1px solid var(--border);
-      border-radius: 4px; border-bottom-right-radius: 0;
-      padding: 11px 14px; display: flex; align-items: center; gap: 12px;
-      max-width: 82%; min-width: 0; animation: pop 0.18s ease;
-    }
-    .fc-icon { font-size: 26px; flex-shrink: 0; }
+    /* file card */
+    .msg-file { align-self: flex-end; display: flex; align-items: center; gap: 12px; max-width: 88%; min-width: 0;
+                padding: 11px 13px; border-radius: 14px; border-top-right-radius: 4px;
+                background: var(--glass); border: 1px solid var(--border); animation: pop 0.18s ease; }
+    .fc-icon { position: relative; color: var(--pri); }
+    .fc-icon svg.i { width: 30px; height: 30px; stroke-width: 1.4; }
+    .fc-icon b { position: absolute; left: 0; right: 0; bottom: 5px; text-align: center; font-family: var(--display);
+                 font-size: 8px; letter-spacing: 0.04em; color: var(--text); text-transform: uppercase; }
     .fc-meta { flex: 1; min-width: 0; }
-    .fc-lbl  { font-size:9px; font-weight:700; letter-spacing:2px; text-transform:uppercase; opacity:0.45; color:var(--muted); margin-bottom:4px; }
-    .fc-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .fc-size { font-size: 11px; color: var(--muted); margin-top: 2px; }
-    .fc-bar-wrap { height: 3px; background: var(--border); border-radius: 2px; margin-top: 7px; overflow: hidden; }
-    .fc-bar { height: 100%; width: 0%; background: var(--accent); border-radius: 2px; transition: width 0.12s linear; }
-    .fc-status { font-size: 10px; font-weight: 700; letter-spacing: 1px; flex-shrink: 0; color: var(--muted); }
-    .fc-status.done { color: var(--green); }
-    .fc-status.err  { color: var(--red); }
-    .fc-dl { display:block; margin-top:6px; font-size:11px; color:var(--accent); text-decoration:none; font-weight:600; }
+    .fc-lbl  { font-family: var(--display); font-weight: 700; font-size: 10px; letter-spacing: 0.18em;
+               text-transform: uppercase; color: var(--dim); }
+    .fc-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--white); }
+    .fc-size { font-size: 11px; color: var(--dim); }
+    .fc-bar  { height: 3px; background: var(--panel2); border-radius: 2px; margin-top: 6px; overflow: hidden; }
+    .fc-bar span { display: block; height: 100%; width: 0; background: var(--pri); transition: width 0.12s linear; }
+    .fc-st   { font-family: var(--display); font-weight: 700; font-size: 12px; color: var(--dim); }
+    .fc-st.done { color: var(--green); }
+    .fc-st.err  { color: var(--red); }
+    .fc-dl { display: inline-block; margin-top: 5px; font-size: 12px; font-weight: 600; color: var(--pri); text-decoration: none; }
 
-    /* ── FOOTER ── */
+    /* install / setup card, first in the feed */
+    .setup { align-self: stretch; animation: pop 0.18s ease; font-size: 13.5px; color: var(--med); }
+    .setup .x { position: absolute; top: 8px; right: 8px; width: 32px; height: 32px; }
+    .setup p { margin-bottom: 10px; }
+    .setup strong { color: var(--text); font-weight: 600; }
+    .setup ol { padding-left: 20px; margin: 0 0 12px; display: flex; flex-direction: column; gap: 7px; }
+    .setup li::marker { color: var(--pri); font-family: var(--display); font-weight: 700; }
+    .setup .row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .setup .row .btn { flex: 1; min-width: 140px; }
+    .setup .fp { margin-top: 10px; font-size: 11px; color: var(--dim); }
+    .setup code, .sheet code { font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: var(--text); }
+    .setup svg.inl { width: 16px; height: 16px; vertical-align: -3px; }
+
+    /* ── FOOTER: TALK, then the command line ── */
     footer {
-      flex-shrink:0; border-top:1px solid var(--border); background:var(--bg);
-      display:flex; gap:8px; align-items:center;
-      padding: 10px calc(14px + env(safe-area-inset-right))
-               calc(10px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left));
+      flex-shrink: 0; display: flex; flex-direction: column; gap: 8px;
+      padding: 8px calc(12px + env(safe-area-inset-right))
+               calc(10px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+      background: linear-gradient(rgba(6, 16, 29, 0), var(--dark) 30%);
     }
-    /* min-width: 0 lets the field shrink: without it a text input keeps its
-       default width in a flex row and pushed SEND off a phone's screen.
-       16px: below that, iOS zooms the whole page in on focus. */
-    #inp { flex:1; min-width:0; min-height:44px; padding:10px 14px; background:var(--field); border:1px solid var(--field-b); border-radius:2px; color:var(--ink); font-family:var(--sans); font-size:16px; outline:none; transition:border-color 0.15s; }
-    #inp:focus { border-color: var(--accent); }
-    #inp::placeholder { color: var(--muted); }
-    .btn { min-height:44px; padding:0 15px; border:none; border-radius:2px; font-family:var(--sans); font-size:11px; font-weight:600; letter-spacing:2px; cursor:pointer; transition:opacity 0.15s,transform 0.1s; flex-shrink:0; }
-    .btn:active { transform: scale(0.96); }
-    .btn-send { background: var(--ink); color: var(--bg); }
-    .btn .i { display: none; font-size: 16px; letter-spacing: 0; }
-    .btn-wake { background:var(--surface); border:1px solid var(--border); color:var(--muted); display:none; }
-    .btn-wake.show { display:block; color:var(--green); border-color:var(--green); }
-    .btn-attach {
-      background: var(--surface); border: 1px solid var(--border); color: var(--muted);
-      min-width: 44px; min-height: 44px; padding: 0 12px; font-size: 16px; line-height: 1; border-radius: 2px;
-      cursor: pointer; transition: opacity 0.15s, transform 0.1s; display: flex;
-      align-items: center; justify-content: center; flex-shrink: 0;
+    :root[data-theme="light"] footer { background: linear-gradient(rgba(245, 249, 252, 0), var(--dark) 30%); }
+    .talk {
+      display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px;
+      border-radius: 16px; border: 1px solid var(--pri-dim); background: var(--pri-gho); color: var(--pri);
+      font-family: var(--display); font-weight: 700; font-size: 15px; letter-spacing: 0.2em; text-transform: uppercase;
+      box-shadow: inset 0 0 18px rgba(var(--pri-rgb), 0.12);
+      transition: transform 0.1s, background 0.2s, color 0.2s, border-color 0.2s;
     }
-    .btn-attach:active { transform: scale(0.96); }
+    .talk:active { transform: scale(0.98); }
+    .talk.live { background: var(--bad-bg); border-color: var(--red); color: var(--red);
+                 box-shadow: 0 0 20px rgba(255, 93, 115, 0.25); }
+    .talk .bars { display: none; gap: 3px; align-items: center; height: 18px; }
+    .talk.live .bars { display: flex; }
+    .talk .bars i { width: 3px; border-radius: 2px; background: currentColor; height: 30%;
+                    animation: eq 0.9s ease-in-out infinite; }
+    .talk .bars i:nth-child(2) { animation-delay: -0.3s; }
+    .talk .bars i:nth-child(3) { animation-delay: -0.6s; }
+    .talk .bars i:nth-child(4) { animation-delay: -0.15s; }
+    @keyframes eq { 50% { height: 100%; } }
+    .bar { display: flex; gap: 8px; align-items: center; }
+    /* min-width: 0 lets the field shrink in the row; 16px: below that, iOS
+       zooms the whole page in on focus. */
+    #inp { flex: 1; min-width: 0; min-height: 46px; padding: 10px 14px; border-radius: 14px;
+           background: var(--input); border: 1px solid var(--border-b); color: var(--white);
+           font: 16px var(--sans); outline: none; transition: border-color 0.15s, box-shadow 0.15s; }
+    #inp:focus { border-color: var(--pri); box-shadow: 0 0 0 3px var(--pri-gho); }
+    #inp::placeholder { color: var(--dim); }
+    .sq { width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; flex-shrink: 0; }
+    .sq-ghost { border: 1px solid var(--border-b); color: var(--med); background: var(--panel); }
+    .sq-pri { background: var(--pri); color: var(--bg); box-shadow: 0 0 16px rgba(var(--pri-rgb), 0.35); }
+    .sq:active { transform: scale(0.95); }
 
-    /* ── MIC BUTTON ── */
-    #mic-btn {
-      background: var(--surface); border: 1px solid var(--border); color: var(--muted);
-      min-width: 44px; min-height: 44px; padding: 0 12px; font-size: 16px; line-height: 1; border-radius: 2px;
-      cursor: pointer; transition: opacity 0.15s, transform 0.1s, background 0.2s, border-color 0.2s;
-      display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-    }
-    #mic-btn:active { transform: scale(0.96); }
+    /* Typing: the keyboard takes half the screen — the core and TALK step aside. */
+    body.typing .core, body.typing .talk { display: none; }
 
-    /* Hover only where there is a pointer: on a touch screen a tapped button
-       kept its hover look until the next tap elsewhere. */
-    @media (hover: hover) {
-      .fc-dl:hover { opacity: 0.8; }
-      .btn:hover   { opacity: 0.82; }
-      .btn-attach:hover, #mic-btn:hover { opacity: 0.82; border-color: var(--accent); color: var(--accent); }
+    /* ── MENU (bottom sheet) ── */
+    .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); z-index: 20; animation: fade 0.15s; }
+    @keyframes fade { from { opacity: 0; } }
+    .sheet {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 21;
+      background: var(--panel); border-top: 1px solid var(--border-b); border-radius: 20px 20px 0 0;
+      padding: 10px calc(14px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(14px + env(safe-area-inset-left));
+      animation: up 0.2s ease;
     }
-    #mic-btn.recording {
-      background: var(--rdim); border-color: var(--red); color: var(--red);
-      animation: mic-pulse 1s ease-in-out infinite;
+    @keyframes up { from { transform: translateY(100%); } }
+    .sheet .grab { width: 40px; height: 4px; border-radius: 2px; background: var(--border-b); margin: 0 auto 12px; }
+    .sheet button, .sheet a { width: 100%; display: flex; align-items: center; gap: 14px; padding: 13px 8px;
+                              border-radius: 12px; color: var(--text); text-decoration: none; font-size: 15px; text-align: left; }
+    .sheet button:active, .sheet a:active { background: var(--pri-gho); }
+    .sheet svg.i { color: var(--pri); }
+    .sheet .danger, .sheet .danger svg.i { color: var(--red); }
+    .sheet .info { padding: 12px 8px 2px; border-top: 1px solid var(--border); margin-top: 6px;
+                   font-size: 12px; color: var(--dim); line-height: 1.7; }
+
+    /* ── PC LINK LOST ── */
+    .lost {
+      position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center;
+      justify-content: center; gap: 18px; padding: 24px; text-align: center;
+      background: rgba(4, 10, 20, 0.88); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+      animation: fade 0.25s;
     }
-    #mic-btn.unsupported { opacity: 0.3; cursor: not-allowed; }
-    @keyframes mic-pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:0.65;transform:scale(0.97)} }
+    :root[data-theme="light"] .lost { background: rgba(234, 241, 248, 0.92); }
+    .lost .reactor i:nth-child(1) { border-color: var(--acc2); border-left-color: transparent;
+                                    border-right-color: transparent; box-shadow: none; }
+    .lost .reactor i:nth-child(3) { opacity: 0.35; filter: none; }
+    .lost h2 { font-family: var(--display); font-weight: 700; font-size: 20px; letter-spacing: 0.18em;
+               text-transform: uppercase; color: var(--acc2); }
+    .lost p { color: var(--med); font-size: 14px; max-width: 320px; }
 
     /* ── TOAST ── */
     #toast {
-      position:fixed; top:calc(66px + env(safe-area-inset-top)); left:50%; transform:translateX(-50%) translateY(-8px);
-      background:var(--surface); border:1px solid var(--green);
-      color:var(--green); font-size:12px; font-weight:600; letter-spacing:1px;
-      padding:7px 18px; border-radius:2px; max-width:calc(100% - 32px); text-align:center;
-      opacity:0; transition:opacity 0.22s,transform 0.22s;
-      pointer-events:none; z-index:10;
+      position: fixed; top: calc(64px + env(safe-area-inset-top)); left: 50%; z-index: 40;
+      transform: translateX(-50%) translateY(-8px); max-width: calc(100% - 32px);
+      padding: 8px 16px; border-radius: 99px; background: var(--panel); border: 1px solid var(--pri-dim);
+      color: var(--pri); font-family: var(--display); font-weight: 700; font-size: 13px; letter-spacing: 0.1em;
+      opacity: 0; pointer-events: none; transition: opacity 0.22s, transform 0.22s; text-align: center;
     }
-    #toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
+    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
-    /* ── PHONE ── */
-    @media (max-width: 560px) {
-      header { gap: 8px; padding-top: calc(10px + env(safe-area-inset-top)); padding-bottom: 10px; }
-      .logo { font-size: 14px; letter-spacing: 4px; }
-      .url { display: none; }                 /* the phone already knows where it is */
-      main { padding-left: calc(10px + env(safe-area-inset-left));
-             padding-right: calc(10px + env(safe-area-inset-right)); }
-      .msg, .msg-file { max-width: 92%; }
-      .msg { font-size: 15px; }
-      .msg-sys { font-size: 11px; }
-      footer { gap: 6px; padding-left: calc(8px + env(safe-area-inset-left));
-               padding-right: calc(8px + env(safe-area-inset-right)); }
-      .btn { padding: 0 12px; }
-      .btn-send { min-width: 48px; }
-      .btn-wake { min-width: 44px; }
-      .btn .t { display: none; }              /* icons are enough, and free the field */
-      .btn .i { display: inline; }
+    /* ── Short screens and wide ones ── */
+    @media (max-height: 620px) { #globe { width: 76px; height: 76px; } .state { font-size: 21px; } }
+    /* On a computer's browser: one centred column. */
+    @media (min-width: 720px) {
+      .top, main, footer { width: 100%; max-width: 720px; margin-left: auto; margin-right: auto; }
+      .core { width: calc(100% - 24px); max-width: 696px; margin-left: auto; margin-right: auto; }
     }
+    @media (hover: hover) { .icon-btn:hover { color: var(--pri); border-color: var(--border); } }
   </style>
 </head>
 <body>
-  <div id="toast"></div>
-  <header>
-    <div class="logo"><em>J</em>ARVIS</div>
-    <div class="pill" id="pill"><span class="dot"></span><span id="st">Connecting</span></div>
-    <div class="enc-badge" id="enc">AES-256</div>
+  <!-- Line icons, drawn like the desktop's (stroke, round caps). -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M4.5 12 20 4.5 14.5 20l-2.7-5.8L4.5 12z"/><path d="m11.8 14.2 3.7-3.7"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 24 24"><path d="m20.5 11.5-8.3 8.3a5 5 0 0 1-7-7l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.4 8.4a1.8 1.8 0 0 1-2.5-2.5l7.6-7.6"/></symbol>
+    <symbol id="i-dots" viewBox="0 0 24 24"><path d="M12 5.5h.01M12 12h.01M12 18.5h.01" stroke-width="3"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3.5V11M6.6 6.8a7.5 7.5 0 1 0 10.8 0"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-install" viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M12 7v7.5M9 11.5l3 3 3-3M10.5 18.5h3"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 19 6v5c0 4.4-2.9 8.3-7 9.8-4.1-1.5-7-5.4-7-9.8V6l7-3z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-out" viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l-5-5 5-5M5 12h11"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 3v12M8 7l4-4 4 4M7 11H5.5v9.5h13V11H17"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z"/><path d="M14 3v5h5"/></symbol>
+  </svg>
+
+  <div id="toast" role="status"></div>
+
+  <header class="top">
+    <div class="wordmark"><b>__NAME_1__</b>__NAME_REST__</div>
+    <span class="lock" id="lock" title="Commandes chiffrées (AES-256)"><svg class="i"><use href="#i-lock"/></svg></span>
     <div class="spacer"></div>
-    <div class="url">__IP__:__PORT__</div>
+    <div class="pill warn" id="link"><span class="dot"></span><span id="link-t">Liaison…</span></div>
+    <button class="icon-btn" id="menu-btn" aria-label="Menu"><svg class="i"><use href="#i-dots"/></svg></button>
   </header>
-  <main id="feed"></main>
+
+  <section class="card core" id="core">
+    <canvas id="globe" aria-hidden="true"></canvas>
+    <div class="core-info">
+      <div class="caps">AI core · PC</div>
+      <div class="state" id="state">—</div>
+      <div class="stats">
+        <div class="stat"><div class="k">CPU</div><div class="v" id="cpu">—</div><div class="bar"><span id="cpu-b"></span></div></div>
+        <div class="stat"><div class="k">RAM</div><div class="v" id="ram">—</div><div class="bar"><span id="ram-b"></span></div></div>
+        <div class="stat"><div class="k">Uptime</div><div class="v" id="up">—</div></div>
+      </div>
+      <button class="btn btn-ghost btn-wake" id="wake" hidden>
+        <svg class="i"><use href="#i-power"/></svg>Wake
+      </button>
+    </div>
+  </section>
+
+  <main id="feed" aria-live="polite"></main>
+
   <footer>
-    <input id="inp" placeholder="Send a command to JARVIS…" autocomplete="off" enterkeyhint="send">
-    <label class="btn-attach" for="file-inp" title="Send file" aria-label="Send a file">📎</label>
-    <input type="file" id="file-inp" multiple accept="*/*" style="display:none">
-    <button id="mic-btn" onclick="doMic()" title="Voice command" aria-label="Voice command">🎤</button>
-    <button class="btn btn-wake" id="wake" onclick="doWake()" aria-label="Wake JARVIS"><span class="t">WAKE</span><span class="i">⏰</span></button>
-    <button class="btn btn-send" onclick="doSend()" aria-label="Send"><span class="t">SEND</span><span class="i">➤</span></button>
+    <button class="talk" id="talk">
+      <svg class="i"><use href="#i-mic"/></svg><span id="talk-t">Talk to __NAME__</span>
+      <span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+    </button>
+    <div class="bar">
+      <label class="sq sq-ghost" for="file-inp" aria-label="Envoyer un fichier au PC"><svg class="i"><use href="#i-clip"/></svg></label>
+      <input type="file" id="file-inp" multiple hidden>
+      <input id="inp" placeholder="Commande…" autocomplete="off" enterkeyhint="send" aria-label="Commande">
+      <button class="sq sq-pri" id="send" aria-label="Envoyer"><svg class="i"><use href="#i-send"/></svg></button>
+    </div>
   </footer>
 
+  <!-- Menu -->
+  <div class="scrim" id="scrim" hidden></div>
+  <div class="sheet" id="sheet" hidden role="dialog" aria-label="Menu">
+    <div class="grab"></div>
+    <button id="m-install"><svg class="i"><use href="#i-install"/></svg>Installer l'app sur ce téléphone</button>
+    <a id="m-cert" href="/jarvis-ca.crt" download="jarvis-ca.crt"><svg class="i"><use href="#i-shield"/></svg>Certificat du PC</a>
+    <button id="m-forget" class="danger"><svg class="i"><use href="#i-out"/></svg>Oublier ce téléphone</button>
+    <div class="info" id="m-info"></div>
+  </div>
+
+  <!-- PC link lost: the app only works while JARVIS runs on the PC. -->
+  <div class="lost" id="lost" hidden>
+    <div class="reactor" aria-hidden="true"><i></i><i></i><i></i></div>
+    <h2>Liaison PC perdue</h2>
+    <p id="lost-t">Reconnexion dès que __NAME__ répond sur le PC…</p>
+    <button class="btn btn-quiet" id="lost-retry">Réessayer</button>
+  </div>
+
   <script>
-    // ── Auth — bearer token ───────────────────────────────────────────────────
-    const _authToken  = sessionStorage.getItem('jarvis_token');
-    const _sessionKey = sessionStorage.getItem('jarvis_key');
+    'use strict';
+    const NAME = '__NAME__';
+    const $ = (id) => document.getElementById(id);
+    const feed = $('feed');
 
-    if (!_authToken) {
-      location.replace('/login');
+    // ══ Session ══════════════════════════════════════════════════════════════
+    // token: bearer for this run of the PC app (sessionStorage).
+    // jarvis_device_token: this phone, paired by QR code (localStorage) — trades
+    // for a new token after the PC restarted JARVIS.
+    let token = sessionStorage.getItem('jarvis_token');
+    let sessionKey = sessionStorage.getItem('jarvis_key');
+
+    async function deviceLogin() {          // → 'ok' | 'denied' | 'offline'
+      const dev = localStorage.getItem('jarvis_device_token');
+      if (!dev) return 'denied';
+      let r;
+      try {
+        r = await fetch('/api/device-login', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ device_token: dev }),
+        });
+      } catch (_) { return 'offline'; }
+      if (r.status === 401) { localStorage.removeItem('jarvis_device_token'); return 'denied'; }
+      if (!r.ok) return 'offline';
+      const d = await r.json();
+      token = d.token; sessionKey = d.key;
+      sessionStorage.setItem('jarvis_token', token);
+      sessionStorage.setItem('jarvis_key', sessionKey);
+      initCrypto();
+      return 'ok';
     }
 
-    function _authHeader() { return { 'Authorization': `Bearer ${_authToken}` }; }
-    function _authFetch(url, opts = {}) {
-      opts.headers = Object.assign({}, opts.headers, _authHeader());
-      return fetch(url, opts);
+    function dropToken() { token = null; sessionStorage.removeItem('jarvis_token'); }
+    const auth = () => ({ Authorization: `Bearer ${token}` });
+
+    // ══ AES-256-CBC on top of TLS (CryptoJS), as before ═══════════════════════
+    const AES_SALT = 'JARVIS-DASHBOARD-v1';
+    let aesKey = null;
+    function initCrypto() {
+      aesKey = (sessionKey && typeof CryptoJS !== 'undefined') ? CryptoJS.SHA256(sessionKey + AES_SALT) : null;
+      $('lock').classList.toggle('off', !aesKey);
+      $('lock').title = aesKey ? 'Commandes chiffrées (AES-256)' : 'Commandes non chiffrées';
     }
-
-    // ── AES-256-CBC encryption (CryptoJS) ────────────────────────────────────
-    const _AES_SALT = 'JARVIS-DASHBOARD-v1';
-    let _aesKey = null;
-
-    function _initCrypto(key) {
-      if (typeof CryptoJS === 'undefined') return false;
-      _aesKey = CryptoJS.SHA256(key + _AES_SALT);
-      return true;
-    }
-
-    function _encrypt(plaintext) {
-      if (!_aesKey || typeof CryptoJS === 'undefined') return null;
+    function encrypt(plain) {
+      if (!aesKey) return null;
       try {
         const iv  = CryptoJS.lib.WordArray.random(16);
-        const enc = CryptoJS.AES.encrypt(
-          CryptoJS.enc.Utf8.parse(plaintext), _aesKey,
-          { iv, mode: CryptoJS.mode.CBC, padding: CryptoJS.pad.Pkcs7 }
-        );
-        const ivHex = iv.toString(CryptoJS.enc.Hex);
-        const ctHex = enc.ciphertext.toString(CryptoJS.enc.Hex);
-        const hex   = ivHex + ctHex;
+        const enc = CryptoJS.AES.encrypt(CryptoJS.enc.Utf8.parse(plain), aesKey,
+                                         { iv, mode: CryptoJS.mode.CBC, padding: CryptoJS.pad.Pkcs7 });
+        const hex = iv.toString(CryptoJS.enc.Hex) + enc.ciphertext.toString(CryptoJS.enc.Hex);
         const bytes = new Uint8Array(hex.length / 2);
-        for (let i = 0; i < bytes.length; i++)
-          bytes[i] = parseInt(hex.substr(i * 2, 2), 16);
+        for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.substr(i * 2, 2), 16);
         return btoa(String.fromCharCode(...bytes));
-      } catch { return null; }
+      } catch (_) { return null; }
     }
 
-    const _encReady = _sessionKey ? _initCrypto(_sessionKey) : false;
-    const encBadge  = document.getElementById('enc');
-    if (_encReady) { encBadge.className = 'enc-badge on'; }
-    else           { encBadge.className = 'enc-badge off'; encBadge.textContent = 'NO ENC'; }
+    // ══ Link to the PC ═══════════════════════════════════════════════════════
+    // The app only works while JARVIS runs on the PC: when the socket drops,
+    // the "link lost" screen covers it and the app reconnects by itself.
+    let ws = null, connecting = false, retrying = false;
+    let retryTimer = null, lostTimer = null, attempts = 0, everConnected = false;
 
-    // ── WebSocket ─────────────────────────────────────────────────────────────
-    const feed  = document.getElementById('feed');
-    const pill  = document.getElementById('pill');
-    const stTxt = document.getElementById('st');
-    const wake  = document.getElementById('wake');
+    function setLink(kind) {   // 'ok' | 'wait' | 'lost'
+      const pill = $('link');
+      pill.className = 'pill ' + ({ ok: 'ok', wait: 'warn', lost: 'bad' })[kind];
+      $('link-t').textContent = ({ ok: 'PC en ligne', wait: 'Liaison…', lost: 'PC hors ligne' })[kind];
+      if (kind === 'lost') setState('lost');
+    }
 
-    const _wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
-    const _wsUrl   = `${_wsProto}://${location.host}/ws?token=${encodeURIComponent(_authToken)}`;
-    const ws       = new WebSocket(_wsUrl);
-
-    ws.onopen    = () => { sys('Remote session active.'); toast('Connected to JARVIS'); };
-    ws.onclose   = () => sys('Connection lost — refresh to reconnect.');
-    ws.onerror   = () => sys('Connection error.');
-    ws.onmessage = (e) => {
-      const m = JSON.parse(e.data);
-      if (m.type === 'log')           append(m.speaker, m.text);
-      if (m.type === 'status')        setStatus(m.state);
-      if (m.type === 'wake')          sys('Wake word detected — connecting…');
-      if (m.type === 'sys')           sys(m.text);
-      if (m.type === 'file_received') _onFileReceived(m);
-    };
-
-    // ── Phone screens: the page is the visible area ──────────────────────────
-    // A phone's browser bars and keyboard come and go, and a 100% height does
-    // not follow them: the footer ended up under the keyboard. The body is
-    // sized to the visual viewport instead (--app-h), and a feed that was at
-    // its newest message stays there when the keyboard opens.
-    (function fitViewport() {
-      // The full placeholder is cut to "Send a" in a phone-width field.
-      if (matchMedia('(max-width: 560px)').matches)
-        document.getElementById('inp').placeholder = 'Message…';
-      const vv = window.visualViewport;
-      if (!vv) return;
-      const fit = () => {
-        const atEnd = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40;
-        document.body.style.setProperty('--app-h', `${Math.round(vv.height)}px`);
-        if (window.scrollY) window.scrollTo(0, 0);   // iOS scrolls the page to the field
-        if (atEnd) feed.scrollTop = feed.scrollHeight;
+    async function connect() {
+      clearTimeout(retryTimer);
+      if (connecting || (ws && ws.readyState <= 1)) return;
+      connecting = true;
+      setLink('wait');
+      if (!token) {
+        const r = await deviceLogin();
+        if (r === 'denied') { location.replace('/login'); return; }
+        if (r === 'offline') { connecting = false; linkLost(); return; }
+      }
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      const sock = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(token)}`);
+      let opened = false;
+      ws = sock;
+      connecting = false;
+      sock.onopen = () => {
+        opened = true;
+        attempts = 0;
+        clearTimeout(lostTimer); lostTimer = null;
+        $('lost').hidden = true;
+        setLink('ok');
+        if (everConnected) toast('Liaison PC rétablie');
+        everConnected = true;
+        pollStatus();
       };
-      vv.addEventListener('resize', fit);
-      fit();
-    })();
-
-    function setStatus(s) {
-      if (s === 'active') {
-        pill.className = 'pill on'; stTxt.textContent = 'Active'; wake.classList.remove('show');
-      } else {
-        pill.className = 'pill'; stTxt.textContent = 'Sleeping'; wake.classList.add('show');
-      }
+      sock.onmessage = (e) => onMessage(JSON.parse(e.data));
+      sock.onclose = () => {
+        if (ws !== sock) return;
+        ws = null;
+        // Refused before it opened, while the PC answers: the PC restarted
+        // and no longer knows this token — the paired phone asks for a new one.
+        if (!opened) dropToken();
+        linkLost();
+      };
     }
 
-    function append(speaker, text) {
+    function linkLost() {
+      setLink('lost');
+      stopVoice();
+      // A blink of the network should not flash a full screen: shown after
+      // 1.5 s without link (counted from the first loss, not each retry).
+      if (!lostTimer && $('lost').hidden) {
+        lostTimer = setTimeout(() => {
+          lostTimer = null;
+          if (!ws || ws.readyState !== 1) $('lost').hidden = false;
+        }, 1500);
+      }
+      attempts++;
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(retry, Math.min(1000 * attempts, 6000));
+    }
+
+    async function retry() {
+      if (retrying || connecting) return;
+      retrying = true;
+      clearTimeout(retryTimer);
+      $('lost-t').textContent = `Recherche de ${NAME} sur le PC…`;
+      let up = false;
+      try { up = (await fetch('/api/ping', { cache: 'no-store' })).ok; } catch (_) { /* still down */ }
+      retrying = false;
+      if (up) { connect(); return; }
+      $('lost-t').textContent = `${NAME} ne répond pas. L'app reprend dès qu'il tourne sur le PC (même Wi-Fi).`;
+      linkLost();
+    }
+
+    $('lost-retry').addEventListener('click', () => { attempts = 0; retry(); });
+    // Back from the background (phone unlocked): the OS often closed the socket.
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) return;
+      if (!ws || ws.readyState > 1) { attempts = 0; retry(); } else pollStatus();
+    });
+
+    // ══ What the PC sends ════════════════════════════════════════════════════
+    // After a reconnect the PC sends its history again: what is already on
+    // screen is recognised by (type, time, text) and skipped.
+    const seen = new Set();
+    const ownUploads = new Set();   // files this page sent: their echo is not shown twice
+    function onMessage(m) {
+      if (m.type === 'status') { setState(m.state); return; }
+      if (m.type === 'wake') { sys('Wake word détecté — connexion…'); return; }
+      const key = `${m.type}|${m.speaker || ''}|${m.ts || ''}|${m.text || m.name || ''}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      if (m.type === 'file_received' && ownUploads.delete(m.name)) return;
+      if (m.type === 'log') say(m.speaker, m.text);
+      else if (m.type === 'sys') sys(m.text);
+      else if (m.type === 'file_received') fileReceived(m);
+    }
+
+    // ══ Assistant state + PC stats ═══════════════════════════════════════════
+    let state = 'wait';
+    function setState(s) {
+      state = s;
+      const el = $('state');
+      el.className = 'state' + (s === 'sleeping' ? ' sleeping' : s === 'lost' ? ' lost' : '');
+      el.textContent = ({ active: 'Online', sleeping: 'Sleeping', lost: 'Offline' })[s] || '—';
+      $('wake').hidden = s !== 'sleeping';
+      kick();   // a still globe (reduced motion) repaints in the new colour
+    }
+
+    let statusTimer = null;
+    async function pollStatus() {
+      clearTimeout(statusTimer);
+      if (document.hidden || !token) return;
+      try {
+        const r = await fetch('/api/status', { headers: auth(), cache: 'no-store' });
+        if (r.ok) showStatus(await r.json());
+      } catch (_) { /* the socket notices a dead PC */ }
+      statusTimer = setTimeout(pollStatus, 5000);
+    }
+
+    let caFingerprint = '';
+    function showStatus(d) {
+      if (d.state) setState(d.state);
+      for (const k of ['cpu', 'ram']) {
+        if (typeof d[k] === 'number') { $(k).textContent = d[k] + '%'; $(k + '-b').style.width = d[k] + '%'; }
+      }
+      if (typeof d.uptime === 'number') {
+        const h = Math.floor(d.uptime / 3600), m = Math.floor(d.uptime / 60) % 60;
+        $('up').textContent = h ? `${h}h${String(m).padStart(2, '0')}` : `${m} min`;
+      }
+      caFingerprint = d.ca || '';
+      $('m-info').innerHTML =
+        `PC <code>${esc(location.host)}</code> · ${d.https ? 'HTTPS' : 'HTTP'} · ${aesKey ? 'AES-256' : 'non chiffré'}` +
+        (caFingerprint ? `<br>Certificat <code>${esc(caFingerprint)}</code>` : '');
+      $('m-cert').hidden = !d.https;
+    }
+
+    // ══ Feed ═════════════════════════════════════════════════════════════════
+    const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    function scrollEnd() { feed.scrollTop = feed.scrollHeight; }
+
+    function say(speaker, text) {
       const d = document.createElement('div');
-      if (speaker === 'jarvis') {
-        d.className = 'msg msg-j';
-        d.innerHTML = `<div class="lbl">Jarvis</div>${esc(text)}`;
-      } else {
-        d.className = 'msg msg-u';
-        d.innerHTML = `<div class="lbl">You</div>${esc(text)}`;
-      }
-      feed.appendChild(d);
-      feed.scrollTop = feed.scrollHeight;
+      const j = speaker === 'jarvis';
+      d.className = 'msg ' + (j ? 'msg-j' : 'msg-u');
+      d.innerHTML = `<div class="lbl">${j ? esc(NAME) : 'You'}</div>${esc(text)}`;
+      feed.appendChild(d); scrollEnd();
     }
-
     function sys(text) {
       const d = document.createElement('div');
-      d.className = 'msg msg-sys'; d.textContent = text;
-      feed.appendChild(d); feed.scrollTop = feed.scrollHeight;
+      d.className = 'msg-sys'; d.textContent = text;
+      feed.appendChild(d); scrollEnd();
     }
 
-    function esc(s) {
-      return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    // ══ Commands ═════════════════════════════════════════════════════════════
+    const inp = $('inp');
+    function doSend() {
+      const txt = inp.value.trim();
+      if (!txt) return;
+      if (!ws || ws.readyState !== 1) { toast('PC hors ligne'); return; }
+      inp.value = '';
+      say('user', txt);
+      const enc = encrypt(txt);
+      ws.send(JSON.stringify(enc ? { type: 'command', enc } : { type: 'command', text: txt }));
     }
+    $('send').addEventListener('click', doSend);
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doSend(); } });
+    // The send button must not steal focus: the keyboard would close mid-sentence.
+    $('send').addEventListener('mousedown', (e) => e.preventDefault());
 
-    // ── File helpers ──────────────────────────────────────────────────────────
-    function _fileIcon(name) {
-      const ext = (name.split('.').pop() || '').toLowerCase();
-      if (['jpg','jpeg','png','gif','webp','heic','heif','avif','bmp','svg'].includes(ext)) return '🖼️';
-      if (['mp4','mov','avi','mkv','webm','m4v','3gp'].includes(ext))                       return '🎬';
-      if (['mp3','m4a','wav','flac','aac','ogg','opus'].includes(ext))                      return '🎵';
-      if (['pdf'].includes(ext))                                                             return '📋';
-      if (['doc','docx','txt','md','rtf','odt'].includes(ext))                              return '📝';
-      if (['xls','xlsx','csv','ods'].includes(ext))                                         return '📊';
-      if (['ppt','pptx','odp'].includes(ext))                                               return '📑';
-      if (['zip','rar','7z','tar','gz','bz2','xz'].includes(ext))                          return '📦';
-      if (['apk','exe','dmg','deb','rpm','msi'].includes(ext))                              return '⚙️';
-      return '📎';
+    $('wake').addEventListener('click', () => {
+      sys('Signal de réveil envoyé…');
+      fetch('/api/wake', { method: 'POST', headers: auth() });
+    });
+
+    // ══ Files: phone → PC ════════════════════════════════════════════════════
+    function fileIcon(name) {
+      const ext = (name.includes('.') ? name.split('.').pop() : '').slice(0, 4);
+      return `<div class="fc-icon"><svg class="i"><use href="#i-file"/></svg><b>${esc(ext)}</b></div>`;
     }
-
-    function _fmtSize(bytes) {
-      if (bytes < 1024)             return bytes + ' B';
-      if (bytes < 1024 * 1024)     return (bytes / 1024).toFixed(1) + ' KB';
-      if (bytes < 1024 ** 3)       return (bytes / 1024 / 1024).toFixed(1) + ' MB';
-      return (bytes / 1024 ** 3).toFixed(2) + ' GB';
+    function fmtSize(b) {
+      if (b < 1024) return b + ' B';
+      if (b < 1024 ** 2) return (b / 1024).toFixed(1) + ' KB';
+      if (b < 1024 ** 3) return (b / 1024 ** 2).toFixed(1) + ' MB';
+      return (b / 1024 ** 3).toFixed(2) + ' GB';
     }
+    const dlUrl = (name) => `/uploads/${encodeURIComponent(name)}?token=${encodeURIComponent(token)}`;
 
-    // ── File upload (phone → computer) ────────────────────────────────────────
-    function _uploadFile(file) {
-      const id = 'fc_' + Date.now() + '_' + Math.random().toString(36).slice(2);
-
-      // Create file card in feed
+    function upload(file) {
       const card = document.createElement('div');
       card.className = 'msg-file';
-      card.id = id;
-      card.innerHTML = `
-        <div class="fc-icon">${_fileIcon(file.name)}</div>
-        <div class="fc-meta">
-          <div class="fc-lbl">Sending</div>
-          <div class="fc-name">${esc(file.name)}</div>
-          <div class="fc-size">${_fmtSize(file.size)}</div>
-          <div class="fc-bar-wrap"><div class="fc-bar" id="${id}_bar"></div></div>
-        </div>
-        <div class="fc-status" id="${id}_st">0%</div>
-      `;
-      feed.appendChild(card);
-      feed.scrollTop = feed.scrollHeight;
+      card.innerHTML = `${fileIcon(file.name)}
+        <div class="fc-meta"><div class="fc-lbl">Envoi</div>
+          <div class="fc-name">${esc(file.name)}</div><div class="fc-size">${fmtSize(file.size)}</div>
+          <div class="fc-bar"><span></span></div></div>
+        <div class="fc-st">0%</div>`;
+      feed.appendChild(card); scrollEnd();
+      const bar = card.querySelector('.fc-bar span'), st = card.querySelector('.fc-st'), lbl = card.querySelector('.fc-lbl');
 
+      ownUploads.add(file.name);   // the PC's echo can arrive before the answer
       const xhr = new XMLHttpRequest();
       xhr.open('POST', '/api/upload');
-      xhr.setRequestHeader('Authorization', `Bearer ${_authToken}`);
-
+      xhr.setRequestHeader('Authorization', `Bearer ${token}`);
       xhr.upload.onprogress = (e) => {
         if (!e.lengthComputable) return;
         const pct = Math.round(e.loaded / e.total * 100);
-        const bar = document.getElementById(`${id}_bar`);
-        const st  = document.getElementById(`${id}_st`);
-        if (bar) bar.style.width = pct + '%';
-        if (st)  st.textContent  = pct + '%';
+        bar.style.width = pct + '%'; st.textContent = pct + '%';
       };
-
       xhr.onload = () => {
-        const bar  = document.getElementById(`${id}_bar`);
-        const st   = document.getElementById(`${id}_st`);
-        const meta = card.querySelector('.fc-meta');
-        const lbl  = card.querySelector('.fc-lbl');
         if (xhr.status === 200) {
-          let savedName = file.name;
-          try { savedName = JSON.parse(xhr.responseText).name || file.name; } catch {}
-          const dlUrl = `/uploads/${encodeURIComponent(savedName)}?token=${encodeURIComponent(_authToken)}`;
-          if (bar)  { bar.style.width = '100%'; bar.style.background = 'var(--green)'; }
-          if (st)   { st.textContent = '✓'; st.className = 'fc-status done'; }
-          if (lbl)  lbl.textContent = 'Sent';
-          if (meta) meta.insertAdjacentHTML('beforeend',
-            `<a class="fc-dl" href="${dlUrl}" download="${esc(savedName)}">⬇ Download back</a>`);
-          toast('File sent!');
+          let saved = file.name;
+          try { saved = JSON.parse(xhr.responseText).name || saved; } catch (_) {}
+          ownUploads.add(saved);
+          bar.style.width = '100%'; bar.style.background = 'var(--green)';
+          st.textContent = '✓'; st.className = 'fc-st done'; lbl.textContent = 'Sur le PC';
+          card.querySelector('.fc-meta').insertAdjacentHTML('beforeend',
+            `<a class="fc-dl" href="${dlUrl(saved)}" download="${esc(saved)}">Télécharger</a>`);
+          toast('Fichier envoyé');
         } else {
-          let errMsg = 'Upload failed';
-          try { errMsg = JSON.parse(xhr.responseText).error || errMsg; } catch {}
-          if (bar) bar.style.background = 'var(--red)';
-          if (st)  { st.textContent = 'ERR'; st.className = 'fc-status err'; }
-          if (lbl) lbl.textContent = errMsg;
+          let msg = 'Échec de l\'envoi';
+          try { msg = JSON.parse(xhr.responseText).error || msg; } catch (_) {}
+          bar.style.background = 'var(--red)'; st.textContent = 'ERR'; st.className = 'fc-st err'; lbl.textContent = msg;
         }
       };
-
-      xhr.onerror = () => {
-        const st  = document.getElementById(`${id}_st`);
-        const lbl = card.querySelector('.fc-lbl');
-        if (st)  { st.textContent = 'ERR'; st.className = 'fc-status err'; }
-        if (lbl) lbl.textContent = 'Connection error';
-      };
-
+      xhr.onerror = () => { st.textContent = 'ERR'; st.className = 'fc-st err'; lbl.textContent = 'Liaison coupée'; };
       const fd = new FormData();
       fd.append('file', file);
       xhr.send(fd);
     }
 
-    // File received by another WebSocket client (e.g., second open tab)
-    function _onFileReceived(m) {
-      const dlUrl = `/uploads/${encodeURIComponent(m.name)}?token=${encodeURIComponent(_authToken)}`;
-      const card  = document.createElement('div');
+    // A file another open page sent to the PC.
+    function fileReceived(m) {
+      const card = document.createElement('div');
       card.className = 'msg-file';
-      card.innerHTML = `
-        <div class="fc-icon">${_fileIcon(m.name)}</div>
-        <div class="fc-meta">
-          <div class="fc-lbl">Received</div>
-          <div class="fc-name">${esc(m.name)}</div>
-          <div class="fc-size">${_fmtSize(m.size)}</div>
-          <a class="fc-dl" href="${dlUrl}" download="${esc(m.name)}">⬇ Download</a>
-        </div>
-        <div class="fc-status done">✓</div>
-      `;
-      feed.appendChild(card);
-      feed.scrollTop = feed.scrollHeight;
-      toast('File received on computer!');
+      card.innerHTML = `${fileIcon(m.name)}
+        <div class="fc-meta"><div class="fc-lbl">Reçu sur le PC</div>
+          <div class="fc-name">${esc(m.name)}</div><div class="fc-size">${fmtSize(m.size)}</div>
+          <a class="fc-dl" href="${dlUrl(m.name)}" download="${esc(m.name)}">Télécharger</a></div>
+        <div class="fc-st done">✓</div>`;
+      feed.appendChild(card); scrollEnd();
     }
 
-    // File input change handler
-    document.getElementById('file-inp').addEventListener('change', function () {
-      Array.from(this.files).forEach(_uploadFile);
-      this.value = ''; // reset so the same file can be re-sent
+    $('file-inp').addEventListener('change', function () {
+      Array.from(this.files).forEach(upload);
+      this.value = '';   // the same file can be sent again
     });
 
-    // ── Commands ──────────────────────────────────────────────────────────────
-    function doSend() {
-      const inp = document.getElementById('inp');
-      const txt = inp.value.trim();
-      if (!txt) return;
-      inp.value = '';
-      append('user', txt);
-      const enc  = _encrypt(txt);
-      const body = enc ? { enc } : { text: txt };
-      _authFetch('/api/command', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      });
+    // ══ TALK: the phone's microphone, live, into the PC's voice session ══════
+    const talk = $('talk');
+    let voiceWs = null, audioCtx = null, micStream = null, audioNode = null;
+
+    function talkIdle() {
+      talk.classList.remove('live');
+      talk.querySelector('use').setAttribute('href', '#i-mic');
+      $('talk-t').textContent = `Talk to ${NAME}`;
     }
 
-    function doWake() {
-      sys('Sending wake signal…');
-      _authFetch('/api/wake', { method: 'POST' });
-    }
-
-    document.getElementById('inp').addEventListener('keydown', e => {
-      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doSend(); }
-    });
-
-    // ── Toast ─────────────────────────────────────────────────────────────────
-    let _toastTimer;
-    function toast(msg) {
-      const t = document.getElementById('toast');
-      t.textContent = msg; t.classList.add('show');
-      clearTimeout(_toastTimer);
-      _toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
-    }
-
-    // ── Real-time Voice — PCM16 WebSocket → Gemini Live ──────────────────────
-    const micBtn  = document.getElementById('mic-btn');
-    let _voiceWs  = null;
-    let _audioCtx = null;
-    let _micStm   = null;
-    let _audioNd  = null;
-
-    function _micIdle() {
-      micBtn.innerHTML = '🎤';
-      micBtn.title     = 'Voice — tap to speak';
-      micBtn.classList.remove('recording');
-    }
-
-    // Float32 PCM → resample to 16 kHz + convert to Int16
-    function _f32toPcm16(f32, srcRate) {
+    // Float32 PCM → 16 kHz Int16, what the voice session takes.
+    function toPcm16(f32, srcRate) {
       let s = f32;
       if (srcRate !== 16000) {
-        const ratio = srcRate / 16000;
-        const len   = Math.round(f32.length / ratio);
+        const ratio = srcRate / 16000, len = Math.round(f32.length / ratio);
         s = new Float32Array(len);
-        for (let i = 0; i < len; i++)
-          s[i] = f32[Math.min(Math.round(i * ratio), f32.length - 1)];
+        for (let i = 0; i < len; i++) s[i] = f32[Math.min(Math.round(i * ratio), f32.length - 1)];
       }
       const out = new Int16Array(s.length);
-      for (let i = 0; i < s.length; i++)
-        out[i] = Math.max(-32768, Math.min(32767, Math.round(s[i] * 32768)));
+      for (let i = 0; i < s.length; i++) out[i] = Math.max(-32768, Math.min(32767, Math.round(s[i] * 32768)));
       return out.buffer;
     }
 
-    function _showVoiceSetup() {
-      if (document.getElementById('voice-setup')) return; // show once
-      const origin = location.origin;
-      const card = document.createElement('div');
-      card.id = 'voice-setup';
-      card.style.cssText = [
-        'align-self:stretch', 'background:var(--adim)',
-        'border:1px solid var(--jborder)', 'border-radius:4px',
-        'padding:16px 18px', 'font-size:13px', 'line-height:1.8',
-        'overflow-wrap:anywhere', 'animation:pop 0.18s ease'
-      ].join(';');
-      card.innerHTML =
-        '<div style="font-family:var(--serif);font-size:18px;font-weight:500;color:var(--ink);margin-bottom:10px">One-time voice setup</div>' +
-        '<ol style="padding-left:18px;color:var(--text);margin:0;display:flex;flex-direction:column;gap:4px">' +
-        '<li>Open a new tab → go to <span style="background:var(--surface);border:1px solid var(--border);padding:1px 6px;border-radius:2px;font-family:monospace;font-size:12px">chrome://flags</span></li>' +
-        '<li>Search: <strong style="color:var(--ink)">Insecure origins treated as secure</strong></li>' +
-        '<li>Paste this URL into the box:<br><span id="flags-url" style="background:var(--surface);border:1px solid var(--border);padding:2px 8px;border-radius:2px;font-family:monospace;font-size:11px;user-select:all;cursor:pointer">' + esc(origin) + '</span></li>' +
-        '<li>Set to <strong style="color:var(--green)">Enabled</strong> → tap <strong style="color:var(--ink)">Relaunch</strong></li>' +
-        '<li>Return here and tap 🎤</li>' +
-        '</ol>';
-      feed.appendChild(card);
-      feed.scrollTop = feed.scrollHeight;
-      // tap to copy
-      card.querySelector('#flags-url').addEventListener('click', () => {
-        navigator.clipboard?.writeText(origin).then(() => toast('URL copied!')).catch(() => {});
-      });
-    }
-
-    async function doMic() {
-      if (_voiceWs) { _stopVoice(); return; }
-
+    async function startVoice() {
       if (!navigator.mediaDevices?.getUserMedia) {
-        _showVoiceSetup();
+        // Browsers give the microphone to secure pages only.
+        sys('Micro indisponible : la page n\'est pas encore sécurisée sur ce téléphone.');
+        showSetup(true);
         return;
       }
+      if (!ws || ws.readyState !== 1) { toast('PC hors ligne'); return; }
       let stream;
       try {
         stream = await navigator.mediaDevices.getUserMedia({
@@ -589,83 +643,277 @@
         });
       } catch (e) {
         sys(e.name === 'NotAllowedError'
-          ? 'Microphone denied — tap the address bar lock and allow microphone.'
-          : 'Mic error: ' + e.message);
+          ? 'Micro refusé — autorise-le dans les réglages du site (cadenas de la barre d\'adresse).'
+          : 'Erreur micro : ' + e.message);
         return;
       }
-
-      // 16 kHz context (fall back to native rate — _f32toPcm16 resamples)
       let ctx;
-      try { ctx = new AudioContext({ sampleRate: 16000 }); }
-      catch (_) { ctx = new AudioContext(); }
+      try { ctx = new AudioContext({ sampleRate: 16000 }); } catch (_) { ctx = new AudioContext(); }
       if (ctx.state === 'suspended') await ctx.resume();
 
-      const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
-      const ws = new WebSocket(
-        `${wsProto}://${location.host}/ws/phone-audio?token=${encodeURIComponent(_authToken)}`
-      );
-      ws.binaryType = 'arraybuffer';
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      const vws = new WebSocket(`${proto}://${location.host}/ws/phone-audio?token=${encodeURIComponent(token)}`);
+      vws.binaryType = 'arraybuffer';
+      voiceWs = vws; audioCtx = ctx; micStream = stream;
 
-      ws.onopen = async () => {
-        const rate = ctx.sampleRate;
-        const src  = ctx.createMediaStreamSource(stream);
-
-        // AudioWorklet (modern) — runs in dedicated audio thread
-        const wCode = `class J extends AudioWorkletProcessor{process(i){const c=i[0]?.[0];if(c)this.port.postMessage(c.slice());return true;}}registerProcessor('j',J);`;
+      vws.onopen = async () => {
+        const rate = ctx.sampleRate, src = ctx.createMediaStreamSource(stream);
+        // AudioWorklet: the audio thread hands over raw frames.
+        const code = `class J extends AudioWorkletProcessor{process(i){const c=i[0]?.[0];if(c)this.port.postMessage(c.slice());return true;}}registerProcessor('j',J);`;
         try {
-          const burl = URL.createObjectURL(new Blob([wCode], { type: 'application/javascript' }));
-          await ctx.audioWorklet.addModule(burl);
-          URL.revokeObjectURL(burl);
-          const nd = new AudioWorkletNode(ctx, 'j');
-          // Buffer to 1024 samples (64 ms at 16 kHz) before sending —
-          // matches PC mic chunk size, prevents queue flooding on the server.
-          let _pbuf = [], _plen = 0;
-          nd.port.onmessage = e => {
-            const chunk = new Int16Array(_f32toPcm16(e.data, rate));
-            _pbuf.push(chunk); _plen += chunk.length;
-            if (_plen >= 1024) {
-              const out = new Int16Array(_plen); let off = 0;
-              for (const c of _pbuf) { out.set(c, off); off += c.length; }
-              if (ws.readyState === 1) ws.send(out.buffer);
-              _pbuf = []; _plen = 0;
+          const url = URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
+          await ctx.audioWorklet.addModule(url);
+          URL.revokeObjectURL(url);
+          const node = new AudioWorkletNode(ctx, 'j');
+          // 1024 samples (64 ms at 16 kHz) per message, like the PC microphone.
+          let buf = [], len = 0;
+          node.port.onmessage = (e) => {
+            const chunk = new Int16Array(toPcm16(e.data, rate));
+            buf.push(chunk); len += chunk.length;
+            if (len >= 1024) {
+              const out = new Int16Array(len); let off = 0;
+              for (const c of buf) { out.set(c, off); off += c.length; }
+              if (vws.readyState === 1) vws.send(out.buffer);
+              buf = []; len = 0;
             }
           };
-          src.connect(nd);
-          _audioNd = nd;
+          src.connect(node);
+          audioNode = node;
         } catch (_) {
-          // ScriptProcessor fallback (deprecated, still works everywhere)
+          // ScriptProcessor: deprecated, still everywhere.
           const sp = ctx.createScriptProcessor(4096, 1, 1);
-          sp.onaudioprocess = e => {
-            if (ws.readyState === 1) ws.send(_f32toPcm16(e.inputBuffer.getChannelData(0), rate));
-          };
+          sp.onaudioprocess = (e) => { if (vws.readyState === 1) vws.send(toPcm16(e.inputBuffer.getChannelData(0), rate)); };
           src.connect(sp); sp.connect(ctx.destination);
-          _audioNd = sp;
+          audioNode = sp;
         }
-
-        micBtn.innerHTML = '⏹';
-        micBtn.title     = 'Tap to stop';
-        micBtn.classList.add('recording');
-        sys('Voice live — speak now');
-        toast('🎤 Live');
+        talk.classList.add('live');
+        talk.querySelector('use').setAttribute('href', '#i-stop');
+        $('talk-t').textContent = 'Live — tap to stop';
+        if (navigator.vibrate) navigator.vibrate(20);
       };
-
-      ws.onclose = () => { _stopVoice(); };
-      ws.onerror = () => { sys('Voice connection failed.'); _stopVoice(); };
-
-      _voiceWs  = ws;
-      _audioCtx = ctx;
-      _micStm   = stream;
+      vws.onclose = () => stopVoice();
+      vws.onerror = () => { sys('Connexion voix impossible.'); stopVoice(); };
     }
 
-    function _stopVoice() {
-      if (_audioNd)  { try { _audioNd.disconnect(); }  catch (_) {}; _audioNd  = null; }
-      if (_audioCtx) { try { _audioCtx.close(); }      catch (_) {}; _audioCtx = null; }
-      if (_micStm)   { _micStm.getTracks().forEach(t => t.stop()); _micStm = null; }
-      if (_voiceWs)  {
-        const w = _voiceWs; _voiceWs = null;
-        if (w.readyState < 2) w.close();
+    function stopVoice() {
+      if (audioNode) { try { audioNode.disconnect(); } catch (_) {} audioNode = null; }
+      if (audioCtx)  { try { audioCtx.close(); } catch (_) {} audioCtx = null; }
+      if (micStream) { micStream.getTracks().forEach((t) => t.stop()); micStream = null; }
+      if (voiceWs) { const w = voiceWs; voiceWs = null; if (w.readyState < 2) w.close(); }
+      talkIdle();
+    }
+    talk.addEventListener('click', () => (voiceWs ? stopVoice() : startVoice()));
+
+    // ══ Install as an app ════════════════════════════════════════════════════
+    // Android/Chrome: needs a service worker on a TRUSTED https origin. The PC
+    // makes its own little certificate authority; once the phone has installed
+    // its certificate, the page is trusted and "Install" is offered.
+    // iPhone: Safari's Share → Add to Home Screen, after the same certificate.
+    const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    let installEvt = null, swState = 'pending';   // 'ok' | 'cert' | 'http' | 'none'
+
+    window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; showSetup(); });
+    window.addEventListener('appinstalled', () => { installEvt = null; $('setup')?.remove(); toast('App installée'); });
+
+    async function registerWorker() {
+      if (!window.isSecureContext) swState = 'http';   // plain http on a LAN address
+      else if (!('serviceWorker' in navigator)) swState = 'none';
+      else {
+        try { await navigator.serviceWorker.register('/sw.js'); swState = 'ok'; }
+        catch (_) { swState = 'cert'; }   // Chrome refuses a service worker behind an untrusted certificate
       }
-      _micIdle();
+      // Chrome may take a moment to offer the install: wait before falling back
+      // to the "menu → Install" hint.
+      setTimeout(showSetup, swState === 'ok' && !isIOS ? 3500 : 300);
+    }
+
+    function showSetup(force) {
+      if (standalone && swState !== 'cert') return;
+      if (!force && localStorage.getItem('jarvis_setup_hidden') === '1') return;
+      if (swState === 'pending') return;
+      $('setup')?.remove();
+      const card = document.createElement('div');
+      card.className = 'card setup'; card.id = 'setup';
+      card.innerHTML = '<button class="icon-btn x" aria-label="Fermer"><svg class="i"><use href="#i-x"/></svg></button>' + setupBody();
+      feed.prepend(card);
+      card.querySelector('.x').addEventListener('click', () => {
+        card.remove(); localStorage.setItem('jarvis_setup_hidden', '1');
+      });
+      card.querySelector('#do-install')?.addEventListener('click', async () => {
+        if (!installEvt) return;
+        installEvt.prompt();
+        const { outcome } = await installEvt.userChoice;
+        installEvt = null;
+        if (outcome === 'accepted') card.remove();
+      });
+      card.querySelector('#do-reload')?.addEventListener('click', () => location.reload());
+      if (force) feed.scrollTop = 0;
+    }
+
+    function setupBody() {
+      const fp = caFingerprint ? `<div class="fp">Empreinte du certificat : <code>${esc(caFingerprint)}…</code> — la même que sur le PC (Remote Control).</div>` : '';
+      if (swState === 'http') return `<div class="card-title">Installer l'app</div>
+        <p>Le PC sert la page sans HTTPS : impossible de l'installer comme app ni d'utiliser le micro.</p>
+        <p>Sur le PC : <code>pip install cryptography</code>, puis relance ${esc(NAME)} et rescanne le QR code.</p>`;
+      if (swState === 'cert') return `<div class="card-title">Installer l'app — une seule fois</div>
+        <p>Ton téléphone doit d'abord <strong>faire confiance à ton PC</strong> : un certificat créé par ${esc(NAME)}
+           sur ce PC, valable seulement sur ton réseau local. Il active aussi le micro.</p>
+        <ol>
+          <li><a class="btn btn-ghost" href="/jarvis-ca.crt" download="jarvis-ca.crt" style="min-height:40px">Télécharger le certificat</a></li>
+          ${isIOS
+            ? `<li><strong>Réglages → Général → VPN et gestion de l'appareil</strong> → JARVIS Local CA → Installer.</li>
+               <li><strong>Réglages → Général → Informations → Réglages des certificats</strong> → active JARVIS Local CA.</li>`
+            : `<li><strong>Paramètres → Sécurité → Chiffrement et identifiants → Installer un certificat → Certificat CA</strong>,
+                   puis choisis <code>jarvis-ca.crt</code>. (Le chemin varie : cherche « certificat » dans les Paramètres.)</li>`}
+          <li>Ferme puis rouvre cet onglet : l'installation sera proposée.</li>
+        </ol>
+        <div class="row"><button class="btn btn-pri" id="do-reload">C'est fait — recharger</button></div>${fp}`;
+      if (installEvt) return `<div class="card-title">Installer l'app</div>
+        <p>${esc(NAME)} sur l'écran d'accueil, en plein écran. Elle ne s'ouvre que lorsque ${esc(NAME)} tourne sur le PC.</p>
+        <div class="row"><button class="btn btn-pri" id="do-install"><svg class="i"><use href="#i-install"/></svg>Installer</button></div>`;
+      if (isIOS) return `<div class="card-title">Installer l'app</div>
+        <ol>
+          <li>Touche <svg class="i inl"><use href="#i-share"/></svg> <strong>Partager</strong> dans Safari.</li>
+          <li><strong>Sur l'écran d'accueil</strong> → Ajouter.</li>
+          <li>Ouvre l'app et tape une nouvelle clé (<strong>NEW KEY</strong> sur le PC) : l'app a sa propre mémoire.</li>
+        </ol>`;
+      return `<div class="card-title">Installer l'app</div>
+        <p>Menu <strong>⋮</strong> du navigateur → <strong>Installer l'application</strong>
+           (ou <strong>Ajouter à l'écran d'accueil</strong>).</p>
+        <p>Elle ne s'ouvre que lorsque ${esc(NAME)} tourne sur le PC.</p>`;
+    }
+
+    // ══ Menu ═════════════════════════════════════════════════════════════════
+    function menu(open) { $('sheet').hidden = $('scrim').hidden = !open; }
+    $('menu-btn').addEventListener('click', () => menu(true));
+    $('scrim').addEventListener('click', () => menu(false));
+    $('m-install').addEventListener('click', () => { menu(false); showSetup(true); });
+    $('m-cert').addEventListener('click', () => menu(false));
+    $('m-forget').addEventListener('click', async () => {
+      menu(false);
+      const dev = localStorage.getItem('jarvis_device_token');
+      try {
+        await fetch('/api/forget-device', {
+          method: 'POST', headers: { ...auth(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ device_token: dev }),
+        });
+      } catch (_) {}
+      localStorage.removeItem('jarvis_device_token');
+      sessionStorage.clear();
+      location.replace('/login');
+    });
+    $('m-install').hidden = standalone;
+
+    // ══ The globe: the desktop's AI core, small ══════════════════════════════
+    const globe = $('globe'), g = globe.getContext('2d');
+    const css = getComputedStyle(document.documentElement);
+    const rgbOf = (name) => {
+      const h = css.getPropertyValue(name).trim().replace('#', '');
+      return h.length === 6 ? [0, 2, 4].map((i) => parseInt(h.substr(i, 2), 16)).join(',') : '56,214,255';
+    };
+    const COL = { pri: css.getPropertyValue('--pri-rgb').trim() || rgbOf('--pri'),
+                  acc2: rgbOf('--acc2'), red: rgbOf('--red'), green: rgbOf('--green') };
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let spin = 0, lastT = 0;
+
+    function sizeGlobe() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      globe.width = globe.clientWidth * dpr; globe.height = globe.clientHeight * dpr;
+    }
+
+    // One loop at most; it stops while the app is in the background.
+    let raf = 0;
+    function loop(t) {
+      raf = 0;
+      if (t - lastT >= 33) drawGlobe(t);                  // ~30 frames a second is plenty
+      if (!still && !document.hidden) raf = requestAnimationFrame(loop);
+    }
+    function kick() {
+      if (still) drawGlobe(performance.now());
+      else if (!raf) raf = requestAnimationFrame(loop);
+    }
+
+    function drawGlobe(t) {
+      const dt = Math.min(t - lastT, 100); lastT = t;
+      const live = !!audioNode;
+      const rgb = live ? COL.green : state === 'sleeping' ? COL.acc2 : state === 'lost' ? COL.red : COL.pri;
+      spin += dt * (state === 'active' || live ? 0.0006 : 0.00015);
+
+      const W = globe.width, H = globe.height, cx = W / 2, cy = H / 2, r = W * 0.33, lw = W / 104;
+      g.clearRect(0, 0, W, H);
+      const halo = g.createRadialGradient(cx, cy, r * 0.2, cx, cy, r * 1.5);
+      halo.addColorStop(0, `rgba(${rgb},0.28)`); halo.addColorStop(1, `rgba(${rgb},0)`);
+      g.fillStyle = halo; g.fillRect(0, 0, W, H);
+
+      g.lineWidth = lw;
+      // latitudes, seen from a little above
+      for (let k = -2; k <= 2; k++) {
+        const a = k * Math.PI / 6, rx = r * Math.cos(a);
+        g.strokeStyle = `rgba(${rgb},${k === 0 ? 0.55 : 0.28})`;
+        g.beginPath(); g.ellipse(cx, cy + r * Math.sin(a) * 0.94, rx, rx * 0.32, 0, 0, Math.PI * 2); g.stroke();
+      }
+      // meridians, turning
+      for (let i = 0; i < 6; i++) {
+        const a = spin + i * Math.PI / 6, rx = Math.abs(r * Math.cos(a));
+        g.strokeStyle = `rgba(${rgb},${0.18 + 0.4 * Math.abs(Math.sin(a))})`;
+        g.beginPath(); g.ellipse(cx, cy, rx, r, 0, 0, Math.PI * 2); g.stroke();
+      }
+      // rim
+      g.strokeStyle = `rgba(${rgb},0.95)`; g.lineWidth = lw * 1.6;
+      g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.stroke();
+      // orbit and its satellite
+      g.save(); g.translate(cx, cy); g.rotate(-0.35);
+      g.setLineDash([lw * 3, lw * 3]); g.lineWidth = lw; g.strokeStyle = `rgba(${rgb},0.45)`;
+      g.beginPath(); g.ellipse(0, 0, r * 1.42, r * 0.46, 0, 0, Math.PI * 2); g.stroke(); g.setLineDash([]);
+      const s = spin * 2.2;
+      g.fillStyle = `rgba(${rgb},1)`; g.shadowColor = `rgba(${rgb},1)`; g.shadowBlur = lw * 6;
+      g.beginPath(); g.arc(Math.cos(s) * r * 1.42, Math.sin(s) * r * 0.46, lw * 2.2, 0, Math.PI * 2); g.fill();
+      g.restore();
+      // core
+      const core = g.createRadialGradient(cx, cy, 0, cx, cy, r * 0.3);
+      core.addColorStop(0, 'rgba(255,255,255,0.95)'); core.addColorStop(0.35, `rgba(${rgb},0.9)`); core.addColorStop(1, `rgba(${rgb},0)`);
+      g.fillStyle = core; g.beginPath(); g.arc(cx, cy, r * 0.3, 0, Math.PI * 2); g.fill();
+    }
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) kick(); });
+
+    // ══ Phone screens: the page is the visible area ══════════════════════════
+    // The keyboard and the browser's bars come and go and a 100% height does
+    // not follow them: the body is sized to the visual viewport (--app-h), and
+    // a feed that was at its newest message stays there.
+    (function fitViewport() {
+      const vv = window.visualViewport;
+      const fit = () => {
+        const atEnd = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40;
+        if (vv) document.body.style.setProperty('--app-h', `${Math.round(vv.height)}px`);
+        if (window.scrollY) window.scrollTo(0, 0);   // iOS scrolls the page to the field
+        if (atEnd) scrollEnd();
+        sizeGlobe();
+      };
+      if (vv) vv.addEventListener('resize', fit); else window.addEventListener('resize', fit);
+      fit();
+    })();
+    inp.addEventListener('focus', () => document.body.classList.add('typing'));
+    inp.addEventListener('blur', () => document.body.classList.remove('typing'));
+
+    // ══ Toast ════════════════════════════════════════════════════════════════
+    let toastTimer;
+    function toast(msg) {
+      const t = $('toast');
+      t.textContent = msg; t.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+    }
+
+    // ══ Start ════════════════════════════════════════════════════════════════
+    if (!token && !localStorage.getItem('jarvis_device_token')) {
+      location.replace('/login');
+    } else {
+      initCrypto();
+      setState('wait');
+      kick();
+      connect();
+      registerWorker();
     }
   </script>
 </body>
