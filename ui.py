@@ -58,7 +58,7 @@ from PyQt6.QtWidgets import (
     QMainWindow, QPushButton, QScrollArea, QSizePolicy, QSplitter,
     QGraphicsItem, QGraphicsObject, QGraphicsOpacityEffect, QGraphicsPathItem,
     QGraphicsScene, QGraphicsView,
-    QStackedWidget, QTextEdit, QVBoxLayout, QWidget, QProgressBar,
+    QStackedWidget, QTextEdit, QPlainTextEdit, QVBoxLayout, QWidget, QProgressBar,
 )
 
 
@@ -93,6 +93,7 @@ _RIGHT_W  = 370    # the conversation column
 _MENU_W   = 300    # the settings menu, over the conversation
 _HEADER_H = 72     # the top bar: status, clock, settings
 _FOOTER_H = 70     # the bottom bar: system line, TALK, briefing
+_GUTTER   = 14     # the margin round the cards — the bars line up on it
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 
@@ -402,6 +403,13 @@ def _ico_graph(p: QPainter) -> None:
         p.drawEllipse(QPointF(x, y), r, r)
 
 
+def _ico_flask(p: QPainter) -> None:
+    """An Erlenmeyer flask, a line of liquid in it: the lab."""
+    p.drawPolygon(QPointF(0.40, 0.16), QPointF(0.60, 0.16), QPointF(0.60, 0.40),
+                  QPointF(0.84, 0.84), QPointF(0.16, 0.84), QPointF(0.40, 0.40))
+    _ico_lines(p, (0.34, 0.16, 0.66, 0.16), (0.28, 0.62, 0.72, 0.62))
+
+
 def _ico_robot(p: QPainter) -> None:
     p.drawRoundedRect(QRectF(0.20, 0.32, 0.60, 0.46), 0.10, 0.10)
     p.drawEllipse(QPointF(0.38, 0.54), 0.05, 0.05)
@@ -427,6 +435,29 @@ _ICONS = {
                            p.drawRoundedRect(QRectF(0.70, 0.50, 0.14, 0.28), 0.05, 0.05)),
     "database": _ico_database,
     "graph":    _ico_graph,
+    "flask":    _ico_flask,
+    # The editor (ui_editor.py): its line in the column, and its explorer's tools.
+    "code":     lambda p: _ico_lines(p, (0.34, 0.28, 0.14, 0.5), (0.14, 0.5, 0.34, 0.72),
+                                     (0.66, 0.28, 0.86, 0.5), (0.86, 0.5, 0.66, 0.72),
+                                     (0.56, 0.20, 0.44, 0.80)),
+    "file_plus": lambda p: _ico_lines(p, (0.20, 0.12, 0.52, 0.12), (0.52, 0.12, 0.68, 0.28),
+                                      (0.68, 0.28, 0.68, 0.48), (0.20, 0.12, 0.20, 0.88),
+                                      (0.20, 0.88, 0.50, 0.88),
+                                      (0.74, 0.58, 0.74, 0.90), (0.58, 0.74, 0.90, 0.74)),
+    "folder_plus": lambda p: _ico_lines(p, (0.12, 0.24, 0.36, 0.24), (0.36, 0.24, 0.43, 0.32),
+                                        (0.43, 0.32, 0.84, 0.32), (0.84, 0.32, 0.84, 0.50),
+                                        (0.12, 0.24, 0.12, 0.78), (0.12, 0.78, 0.52, 0.78),
+                                        (0.74, 0.58, 0.74, 0.90), (0.58, 0.74, 0.90, 0.74)),
+    "refresh":  lambda p: (p.drawArc(QRectF(0.20, 0.20, 0.60, 0.60), 60 * 16, 270 * 16),
+                           _ico_lines(p, (0.66, 0.16, 0.66, 0.30), (0.66, 0.30, 0.80, 0.30))),
+    "collapse": lambda p: (p.drawRect(QRectF(0.18, 0.18, 0.64, 0.64)),
+                           _ico_lines(p, (0.34, 0.5, 0.66, 0.5))),
+    "search":   lambda p: (p.drawEllipse(QPointF(0.44, 0.44), 0.24, 0.24),
+                           _ico_lines(p, (0.62, 0.62, 0.84, 0.84))),
+    "files":    lambda p: _ico_lines(p, (0.30, 0.12, 0.62, 0.12), (0.62, 0.12, 0.78, 0.28),
+                                     (0.78, 0.28, 0.78, 0.74), (0.78, 0.74, 0.30, 0.74),
+                                     (0.30, 0.74, 0.30, 0.12), (0.20, 0.26, 0.20, 0.88),
+                                     (0.20, 0.88, 0.66, 0.88)),
     "blocks":   lambda p: (p.drawRoundedRect(QRectF(0.16, 0.16, 0.30, 0.30), 0.05, 0.05),
                            p.drawRoundedRect(QRectF(0.16, 0.54, 0.30, 0.30), 0.05, 0.05),
                            p.drawRoundedRect(QRectF(0.54, 0.54, 0.30, 0.30), 0.05, 0.05),
@@ -6795,6 +6826,1585 @@ class MemoryGraphPage(QWidget):
         super().hideEvent(e)
 
 
+# ── Laboratoire ──────────────────────────────────────────────────────────────
+
+def _mono(size: int = 9) -> QFont:
+    """The computer's fixed-width face: code and what it prints."""
+    f = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+    f.setPointSize(size)
+    return f
+
+
+class _CodeEdit(QPlainTextEdit):
+    """The lab's editor: Tab writes four spaces, Enter keeps the indent (one
+    more after ':' or '{'), Ctrl+S saves."""
+
+    save_asked = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFont(_mono(10))
+        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.setTabStopDistance(QFontMetricsF(self.font()).horizontalAdvance(" ") * 4)
+
+    def keyPressEvent(self, e):
+        if e.matches(QKeySequence.StandardKey.Save):
+            self.save_asked.emit()
+            return
+        cur = self.textCursor()
+        if e.key() == Qt.Key.Key_Tab and not cur.hasSelection():
+            cur.insertText("    ")
+            return
+        if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not e.modifiers():
+            line = cur.block().text()[:cur.positionInBlock()]
+            indent = line[:len(line) - len(line.lstrip())]
+            if line.rstrip().endswith((":", "{", "[", "(")):
+                indent += "    "
+            cur.insertText("\n" + indent)
+            self.ensureCursorVisible()
+            return
+        super().keyPressEvent(e)
+
+
+class _ChoiceTile(QFrame):
+    """One choice of the lab designer — a language, an isolation level: its
+    name, a line on what it means, a badge, and why it cannot be picked when
+    it cannot."""
+
+    clicked = pyqtSignal(str)
+
+    def __init__(self, key: str, title: str, text: str = "", parent=None):
+        super().__init__(parent)
+        self.key = key
+        self._on = False
+        self._ok = True
+        self.setObjectName("ChoiceTile")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 9, 12, 10)
+        lay.setSpacing(3)
+        self._title = _caps(9, C.WHITE, spacing=1.4)
+        self._title.setText(title.upper())
+        lay.addWidget(self._title)
+        self._text = _text_label(8, C.TEXT_DIM, text)
+        self._text.setWordWrap(True)
+        lay.addWidget(self._text)
+        lay.addStretch()
+        # Under the text, not beside the title: three tiles side by side
+        # must still fit a narrow window.
+        self._badge = _caps(6, C.GREEN, spacing=1.2)
+        self._badge.hide()
+        lay.addWidget(self._badge)
+        self._restyle()
+
+    def set_text(self, text: str) -> None:
+        self._text.setText(text)
+
+    def set_badge(self, text: str, colour: str = "") -> None:
+        self._badge.setText(text.upper())
+        self._badge.setStyleSheet(f"color: {colour or C.GREEN}; background: transparent;")
+        self._badge.setVisible(bool(text))
+
+    def set_ok(self, ok: bool, why: str = "") -> None:
+        self._ok = ok
+        self.setToolTip("" if ok else why)
+        self.setCursor(Qt.CursorShape.PointingHandCursor if ok else Qt.CursorShape.ForbiddenCursor)
+        self._restyle()
+
+    def set_on(self, on: bool) -> None:
+        self._on = on
+        self._restyle()
+
+    def is_ok(self) -> bool:
+        return self._ok
+
+    def _restyle(self) -> None:
+        if self._on:
+            frame = f"background: {C.PRI_GHO}; border: 1px solid {C.PRI};"
+        else:
+            frame = f"background: {C.PANEL2}; border: 1px solid {C.BORDER};"
+        self.setStyleSheet(f"QFrame#ChoiceTile {{ {frame} border-radius: 6px; }}"
+                           f"QFrame#ChoiceTile:hover {{ border: 1px solid "
+                           f"{C.PRI if self._on else (C.PRI_DIM if self._ok else C.BORDER)}; }}")
+        self._title.setStyleSheet(f"color: {(C.PRI if self._on else C.WHITE) if self._ok else C.TEXT_DIM}; "
+                                  f"background: transparent;")
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton and self._ok:
+            self.clicked.emit(self.key)
+
+
+class _LabChip(QFrame):
+    """A lab in the strip at the top of LABORATOIRE: its name, its language
+    and isolation, a dot for its state (green ready, amber at work, red
+    error)."""
+
+    clicked = pyqtSignal(str)
+
+    def __init__(self, key: str, parent=None):
+        super().__init__(parent)
+        self.key = key
+        self._on = False
+        self.setObjectName("LabChip")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedHeight(48)
+        self.setMinimumWidth(150)
+        self.setMaximumWidth(240)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 6, 12, 6)
+        lay.setSpacing(1)
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        self._dot = QLabel("●")
+        self._dot.setFont(_font(8))
+        top.addWidget(self._dot)
+        self._name = QLabel()
+        self._name.setFont(_font(9, QFont.Weight.DemiBold))
+        top.addWidget(self._name, 1)
+        lay.addLayout(top)
+        self._meta = _caps(7, C.TEXT_DIM, spacing=1.0)
+        lay.addWidget(self._meta)
+        self._restyle()
+
+    def set_lab(self, lab, runtime: str, isolation: str, busy: str) -> None:
+        if busy or lab.status == "setup":
+            colour, state = C.ACC2, busy or "préparation interrompue"
+        elif lab.status == "error":
+            colour, state = C.RED, lab.error or "erreur"
+        else:
+            colour, state = C.GREEN, "prêt"
+        self._dot.setStyleSheet(f"color: {colour}; background: transparent;")
+        self._name.setText(_short(lab.name, 24))
+        self._meta.setText(f"{runtime}  ·  {isolation}")
+        self.setToolTip(f"{lab.name} — {state}")
+
+    def set_on(self, on: bool) -> None:
+        self._on = on
+        self._restyle()
+
+    def _restyle(self) -> None:
+        bg, edge = (C.PRI_GHO, C.PRI) if self._on else (C.PANEL, C.BORDER)
+        self.setStyleSheet(f"QFrame#LabChip {{ background: {bg}; border: 1px solid {edge}; "
+                           f"border-radius: 6px; }}"
+                           f"QFrame#LabChip:hover {{ border: 1px solid {C.PRI_DIM if not self._on else C.PRI}; }}"
+                           f"QLabel {{ background: transparent; color: {C.WHITE}; }}")
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self.key)
+
+
+class LabPage(QWidget):
+    """LABORATOIRE: environments of their own, where code is tried without
+    touching the computer. actions/lab.py does the work; Jarvis's `lab` tool
+    and this page share it, so what one does the other shows as it happens.
+
+    The strip at the top lists the labs; + NOUVEAU LABO designs one in a few
+    clicks: a model, or a language, an isolation level (the safest the
+    computer offers is marked), packages picked among suggestions, the
+    internet while scripts run, a time limit.
+
+    Below, the bench of the lab selected: its packages (add, remove), its
+    files in an editor, ▶ EXÉCUTER with the output as it comes, ⇄ COMPARER to
+    run two versions or more side by side (median time, same output or not),
+    and its history. Long work runs on a thread; its lines come back through
+    lab.subscribe(), and the page reads the labs again every two seconds
+    while it is on screen — a file changed outside shows too."""
+
+    back = pyqtSignal()
+    message = pyqtSignal(str)              # one line for the activity log
+    _event = pyqtSignal(str, str, str)     # lab.subscribe() → the Qt thread
+    _failed = pyqtSignal(str, str)         # (lab key, what went wrong) from a worker
+    _found = pyqtSignal(object)            # lab.isolations() answered
+    _created = pyqtSignal(str)             # a lab was made: put it on the bench
+
+    _PRESETS = (("Python · données", "python", "numpy, pandas"),
+                ("Python · web / API", "python", "requests, httpx"),
+                ("Python · tests", "python", "pytest"),
+                ("Node.js · API", "node", "express"),
+                ("Script shell", "shell", ""))
+    _ISO_TEXT = {
+        "docker": "Le plus étanche : le code ne voit que le dossier du labo. "
+                  "1 Go de mémoire, 2 processeurs.",
+        "sandbox": "Système en lecture seule, ton dossier personnel caché. "
+                   "Rien à télécharger.",
+        "folder": "Paquets séparés seulement : le code s'exécute normalement "
+                  "et peut lire tes fichiers.",
+    }
+    _TIMEOUTS = ((30, "30 s"), (60, "1 min"), (300, "5 min"))
+    _KIND_GLYPH = {"run": "▶", "compare": "⇄", "install": "+", "setup": "⚙"}
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        from actions import lab
+        self._api = lab
+        self._labs: dict[str, object] = {}     # key → Lab, last used first
+        self._order: list[str] = []
+        self._key = ""                         # the lab on the bench
+        self._file = ""                        # the file in the editor
+        self._saved_text = ""                  # that file as on disk
+        self._file_mtime = 0.0
+        self._loading = False                  # the editor is being filled, not typed in
+        self._stamp = None
+        self._iso: dict[str, tuple[bool, str]] = {}
+        self._confirm = ""                     # what was clicked once: "lab:<key>", "file:<name>"
+        # Output waiting for the console: (lab key, line), None for a line
+        # when a new piece of work starts — the console is emptied there.
+        self._lines: list[tuple[str, str | None]] = []
+        self._lines_lock = threading.Lock()
+        self._mine: set[str] = set()           # labs whose work this page started
+        self._pick = {"runtime": "python", "isolation": "", "network": False, "timeout": 60}
+        self.setObjectName("LabPage")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"QWidget#LabPage {{ background: {C.BG}; }}")
+        self._field_css = f"""
+            QLineEdit {{ background: {C.INPUT}; color: {C.TEXT};
+                border: 1px solid {C.BORDER}; border-radius: 4px; padding: 3px 8px; }}
+            QLineEdit:focus {{ border: 1px solid {C.PRI}; }}
+            QLineEdit:disabled {{ color: {C.TEXT_DIM}; }}
+        """
+        self._primary_css = f"""
+            QPushButton {{ background: {C.PRI_GHO}; color: {C.PRI};
+                border: 1px solid {C.PRI}; border-radius: 4px; padding: 0 14px; }}
+            QPushButton:hover {{ background: {C.PRI}; color: {C.BG}; }}
+            QPushButton:disabled {{ background: transparent; color: {C.TEXT_DIM};
+                border-color: {C.BORDER}; }}
+        """
+        self._scroll_css = f"""
+            QScrollArea {{ background: transparent; border: none; }}
+            QScrollBar:vertical {{ background: {C.BG}; width: 6px; border: none; }}
+            QScrollBar::handle:vertical {{ background: {C.BORDER_B}; border-radius: 3px;
+                min-height: 24px; }}
+            QScrollBar::handle:vertical:hover {{ background: {C.PRI}; }}
+            QScrollBar:horizontal {{ background: {C.BG}; height: 6px; border: none; }}
+            QScrollBar::handle:horizontal {{ background: {C.BORDER_B}; border-radius: 3px;
+                min-width: 24px; }}
+            QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; border: none; }}
+        """
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addWidget(self._build_top())
+        self._stage = QWidget()
+        self._stage.installEventFilter(self)
+        outer.addWidget(self._stage, stretch=1)
+        self._scroll = QScrollArea(self._stage)
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll.setStyleSheet(self._scroll_css)
+        body = QWidget()
+        body.setObjectName("LabBody")
+        body.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        body.setStyleSheet(f"QWidget#LabBody {{ background: {C.BG}; }}")
+        self._body = QVBoxLayout(body)
+        self._body.setContentsMargins(16, 12, 16, 18)
+        self._body.setSpacing(12)
+        self._scroll.setWidget(body)
+        self._toast = _GraphToast(self._stage)
+
+        self._body.addWidget(self._build_strip())
+        # Not a QStackedWidget: that one is as tall as the bench even while
+        # the designer shows, and stretches its tiles.
+        self._designer = self._build_designer()
+        self._bench = self._build_bench()
+        self._body.addWidget(self._designer)
+        self._body.addWidget(self._bench)
+        self._body.addStretch()
+
+        # Queued even from this thread: a file saved here is announced while
+        # the save is still under way, and must not be read back mid-save.
+        self._event.connect(self._on_event, Qt.ConnectionType.QueuedConnection)
+        self._failed.connect(self._on_failed)
+        self._found.connect(self._on_found)
+        self._created.connect(self._on_created)
+        lab.subscribe(self._listen)
+        self._flush_timer = QTimer(self)
+        self._flush_timer.setInterval(60)
+        self._flush_timer.timeout.connect(self._flush)
+        self._flush_timer.start()
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setInterval(2000)
+        self._poll_timer.timeout.connect(self._poll)
+        # Docker is asked once (up to six seconds), off this thread.
+        threading.Thread(target=lambda: self._found.emit(lab.isolations()), daemon=True,
+                         name="lab-isolations").start()
+        self._reload()
+        if self._order:
+            self._show_bench(self._order[0])
+        else:
+            self._new_lab()
+
+    # ── Small builders ──
+    def _button(self, text: str, tip: str, slot, colour: str = "", h: int = 28) -> QPushButton:
+        b = QPushButton(text)
+        b.setFixedHeight(h)
+        b.setFont(_font(8, QFont.Weight.Bold))
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setToolTip(tip)
+        b.setStyleSheet(_ghost_style(colour).replace("text-align: left", "text-align: center"))
+        b.clicked.connect(slot)
+        return b
+
+    def _primary(self, text: str, slot, h: int = 32) -> QPushButton:
+        b = QPushButton(text)
+        b.setFixedHeight(h)
+        b.setFont(_font(8, QFont.Weight.Bold))
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setStyleSheet(self._primary_css)
+        b.clicked.connect(slot)
+        return b
+
+    def _chip(self, text: str, checkable: bool = True) -> QPushButton:
+        b = QPushButton(text)
+        b.setCheckable(checkable)
+        b.setFixedHeight(26)
+        b.setFont(_font(8))
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setStyleSheet(f"""
+            QPushButton {{ background: transparent; color: {C.TEXT_MED};
+                border: 1px solid {C.BORDER}; border-radius: 13px; padding: 0 11px; }}
+            QPushButton:hover {{ color: {C.PRI}; border-color: {C.BORDER_B}; }}
+            QPushButton:checked {{ background: {C.PRI_GHO}; color: {C.PRI}; border-color: {C.PRI}; }}
+            QPushButton:disabled {{ color: {C.BORDER_B}; border-color: {C.BORDER}; }}
+        """)
+        return b
+
+    def _line(self, placeholder: str) -> QLineEdit:
+        w = QLineEdit()
+        w.setPlaceholderText(placeholder)
+        w.setFont(_font(9))
+        w.setFixedHeight(30)
+        w.setStyleSheet(self._field_css)
+        return w
+
+    def _label(self, text: str) -> QLabel:
+        lbl = _caps(8, C.PRI, spacing=1.6)
+        lbl.setText(text)
+        return lbl
+
+    def _row(self, *widgets, stretch_last: bool = False, spacing: int = 6) -> QHBoxLayout:
+        row = QHBoxLayout()
+        row.setSpacing(spacing)
+        for w in widgets:
+            row.addWidget(w)
+        if not stretch_last:
+            row.addStretch()
+        return row
+
+    @staticmethod
+    def _shrinkable(w: QWidget) -> QWidget:
+        """A one-line text that may be cut rather than widen the page (its
+        whole text stays in the tooltip, set by the caller)."""
+        w.setSizePolicy(QSizePolicy.Policy.Ignored, w.sizePolicy().verticalPolicy())
+        w.setMinimumWidth(40)
+        return w
+
+    def _show_page(self, bench: bool) -> None:
+        """The bench of a lab, or the designer of a new one."""
+        self._designer.setVisible(not bench)
+        self._bench.setVisible(bench)
+
+    def _on_bench(self) -> bool:
+        return not self._bench.isHidden()
+
+    @staticmethod
+    def _clear(lay) -> None:
+        while lay.count():
+            item = lay.takeAt(0)
+            if item.widget() is not None:
+                item.widget().hide()
+                item.widget().deleteLater()
+            elif item.layout() is not None:
+                LabPage._clear(item.layout())
+
+    # ── The top bar, the strip of labs ──
+    def _build_top(self) -> QWidget:
+        w = QWidget()
+        w.setObjectName("LabTop")
+        w.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        w.setStyleSheet(f"QWidget#LabTop {{ background: {C.DARK}; "
+                        f"border-bottom: 1px solid {C.BORDER}; }}")
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(16, 8, 12, 8)
+        lay.setSpacing(8)
+        col = QVBoxLayout()
+        col.setSpacing(2)
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        title = _caps(12, C.PRI, spacing=2.4)
+        title.setText("LABORATOIRE")
+        row.addWidget(title)
+        self._count = _caps(8, C.TEXT_MED, QFont.Weight.DemiBold, spacing=1.2)
+        row.addWidget(self._count)
+        row.addStretch()
+        col.addLayout(row)
+        hint = _text_label(8, C.TEXT_DIM, "Des environnements isolés pour installer, tester et "
+                                          "comparer du code sans toucher à ton système")
+        hint.setWordWrap(True)
+        col.addWidget(hint)
+        lay.addLayout(col, stretch=1)
+        lay.addWidget(self._button("+  NOUVEAU LABO", "Concevoir un nouveau labo", self._new_lab))
+        back = QPushButton("✕  RETOUR")
+        back.setFont(_font(8, QFont.Weight.Bold))
+        back.setCursor(Qt.CursorShape.PointingHandCursor)
+        back.setStyleSheet(f"""
+            QPushButton {{ color: {C.TEXT_DIM}; background: transparent; border: none;
+                padding: 2px 6px; }}
+            QPushButton:hover {{ color: {C.PRI}; }}
+        """)
+        back.clicked.connect(self.back.emit)
+        lay.addWidget(back)
+        return w
+
+    def _build_strip(self) -> QWidget:
+        self._strip_scroll = QScrollArea()
+        self._strip_scroll.setWidgetResizable(True)
+        self._strip_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._strip_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._strip_scroll.setFixedHeight(58)
+        self._strip_scroll.setStyleSheet(self._scroll_css)
+        inner = QWidget()
+        inner.setStyleSheet("background: transparent;")
+        self._strip = QHBoxLayout(inner)
+        self._strip.setContentsMargins(0, 0, 0, 6)
+        self._strip.setSpacing(8)
+        self._strip_scroll.setWidget(inner)
+        self._chips: dict[str, _LabChip] = {}
+        return self._strip_scroll
+
+    # ── The designer ──
+    def _build_designer(self) -> Card:
+        card = Card("Nouveau labo", pad=16)
+        self._designer_close = card.add_link("✕", self._close_designer)
+        self._designer_close.setToolTip("Revenir au labo ouvert")
+        body = card.body
+        body.setSpacing(8)
+        intro = _text_label(9, C.TEXT_MED,
+                            "Pars d'un modèle ou compose ton labo : tout se change ensuite.")
+        intro.setWordWrap(True)
+        body.addWidget(intro)
+
+        body.addWidget(self._label("MODÈLES"))
+        presets = QGridLayout()
+        presets.setSpacing(6)
+        for i, (title, runtime, pkgs) in enumerate(self._PRESETS):
+            b = self._chip(title, checkable=False)
+            b.setToolTip(f"{self._api.RUNTIMES[runtime]['label']}"
+                         + (f" avec {pkgs}" if pkgs else ""))
+            b.clicked.connect(lambda _=False, r=runtime, p=pkgs, t=title: self._apply_preset(t, r, p))
+            presets.addWidget(b, i // 3, i % 3)
+        body.addLayout(presets)
+
+        body.addWidget(self._label("NOM"))
+        self._name_edit = self._line("Labo 1")
+        self._name_edit.setMaxLength(48)
+        self._name_edit.textChanged.connect(self._refresh_summary)
+        body.addWidget(self._name_edit)
+
+        body.addWidget(self._label("LANGAGE"))
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        self._rt_tiles: dict[str, _ChoiceTile] = {}
+        for i, (key, rt) in enumerate(self._api.RUNTIMES.items()):
+            tile = _ChoiceTile(key, rt["label"])
+            tile.setMinimumHeight(58)
+            tile.clicked.connect(self._pick_runtime)
+            grid.addWidget(tile, 0, i)
+            self._rt_tiles[key] = tile
+        body.addLayout(grid)
+
+        body.addWidget(self._label("ISOLATION"))
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        self._iso_tiles: dict[str, _ChoiceTile] = {}
+        for i, (key, iso) in enumerate(self._api.ISOLATIONS.items()):
+            tile = _ChoiceTile(key, iso["label"], self._ISO_TEXT[key])
+            tile.setMinimumHeight(92)
+            tile.clicked.connect(self._pick_isolation)
+            grid.addWidget(tile, 0, i)
+            self._iso_tiles[key] = tile
+        body.addLayout(grid)
+
+        self._pkg_label = self._label("PAQUETS")
+        body.addWidget(self._pkg_label)
+        self._pkg_edit = self._line("numpy, pandas==2.2 …  (séparés par des virgules)")
+        self._pkg_edit.textChanged.connect(self._sync_suggestions)
+        body.addWidget(self._pkg_edit)
+        self._suggest_box = QWidget()
+        self._suggest_box.setStyleSheet("background: transparent;")
+        self._suggest = QGridLayout(self._suggest_box)
+        self._suggest.setContentsMargins(0, 0, 0, 0)
+        self._suggest.setSpacing(6)
+        body.addWidget(self._suggest_box)
+        self._sug_chips: dict[str, QPushButton] = {}
+
+        body.addWidget(self._label("PENDANT LES ESSAIS"))
+        self._net_off, self._net_on = self._chip("Internet coupé"), self._chip("Internet autorisé")
+        self._net_group = QButtonGroup(self)
+        for b, on in ((self._net_off, False), (self._net_on, True)):
+            self._net_group.addButton(b)
+            b.clicked.connect(lambda _=False, v=on: self._set_pick("network", v))
+        self._time_group = QButtonGroup(self)
+        self._time_chips = []
+        for secs, text in self._TIMEOUTS:
+            b = self._chip(f"{text} max")
+            self._time_group.addButton(b)
+            b.clicked.connect(lambda _=False, v=secs: self._set_pick("timeout", v))
+            self._time_chips.append((secs, b))
+        body.addLayout(self._row(self._net_off, self._net_on, _text_label(8, C.BORDER_B, "│"),
+                                 *(b for _, b in self._time_chips)))
+        self._net_note = _text_label(8, C.ACC2)
+        self._net_note.setWordWrap(True)
+        body.addWidget(self._net_note)
+
+        body.addSpacing(4)
+        foot = QHBoxLayout()
+        foot.setSpacing(10)
+        self._summary = _text_label(8, C.TEXT_MED)
+        self._summary.setWordWrap(True)
+        foot.addWidget(self._summary, stretch=1)
+        self._create_btn = self._primary("CRÉER LE LABO", self._create)
+        foot.addWidget(self._create_btn)
+        body.addLayout(foot)
+        return card
+
+    def _unique_name(self, base: str) -> str:
+        """`base`, or `base 2`, `base 3`… — the first no lab has."""
+        taken = {self._api._fold(lab.name) for lab in self._labs.values()}
+        taken |= {self._api._fold(key) for key in self._labs}
+        name, k = base, 2
+        while self._api._fold(name) in taken:
+            name, k = f"{base} {k}", k + 1
+        return name
+
+    def _default_name(self) -> str:
+        return self._unique_name(f"Labo {len(self._labs) + 1}")
+
+    def _new_lab(self) -> None:
+        self._name_edit.setText(self._default_name())
+        self._show_page(bench=False)
+        self._designer_close.setVisible(bool(self._labs))
+        for chip in self._chips.values():
+            chip.set_on(False)
+        self._refresh_designer()
+        self._scroll.verticalScrollBar().setValue(0)
+        self._name_edit.setFocus()
+        self._name_edit.selectAll()
+
+    def _close_designer(self) -> None:
+        if self._labs:
+            self._show_bench(self._key or self._order[0])
+
+    def _apply_preset(self, title: str, runtime: str, packages: str) -> None:
+        self._pick["runtime"] = runtime
+        self._pkg_edit.setText(packages)
+        name = self._name_edit.text().strip()
+        if not name or re.fullmatch(r"Labo \d+( \d+)?|.+ · .+", name):
+            self._name_edit.setText(self._unique_name(title))
+        self._refresh_designer()
+
+    def _pick_runtime(self, key: str) -> None:
+        if key != self._pick["runtime"]:
+            self._pick["runtime"] = key
+            self._pkg_edit.clear()
+        self._refresh_designer()
+
+    def _pick_isolation(self, key: str) -> None:
+        self._pick["isolation"] = key
+        self._refresh_designer()
+
+    def _network_picked(self) -> bool:
+        """The internet while scripts run: what was picked — always open in
+        a plain folder, which cannot cut it."""
+        return self._pick["network"] or self._pick["isolation"] == "folder"
+
+    def _set_pick(self, what: str, value) -> None:
+        self._pick[what] = value
+        self._refresh_designer()
+
+    def _refresh_designer(self) -> None:
+        """Every tile, chip and note of the designer from self._pick and what
+        the computer offers."""
+        api, pick = self._api, self._pick
+        known = bool(self._iso)
+        if known and not (pick["isolation"] and self._iso.get(pick["isolation"], (False,))[0]):
+            pick["isolation"] = api.best_isolation(self._iso)
+        best = api.best_isolation(self._iso) if known else ""
+        for key, tile in self._iso_tiles.items():
+            ok, why = self._iso.get(key, (False, "vérification…"))
+            tile.set_ok(ok, why)
+            tile.set_on(key == pick["isolation"])
+            if not known:
+                tile.set_badge("vérification…", C.TEXT_DIM)
+            elif not ok:
+                tile.set_badge("indisponible", C.TEXT_DIM)
+                tile.set_text(why)
+            else:
+                tile.set_badge("recommandé" if key == best else "", C.GREEN)
+                tile.set_text(self._ISO_TEXT[key])
+        iso = pick["isolation"] or "folder"
+        for key, tile in self._rt_tiles.items():
+            ok, why = api.runtime_ok(key, iso)
+            version = api.runtime_version(key, iso) if ok else ""
+            tile.set_ok(ok, why)
+            tile.set_text(why if not ok else
+                          {"python": f"{version} · paquets pip", "node": f"{version} · paquets npm",
+                           "shell": "bash · sans paquets"}[key])
+        if not api.runtime_ok(pick["runtime"], iso)[0]:
+            pick["runtime"] = "python"                 # Python always runs
+        for key, tile in self._rt_tiles.items():
+            tile.set_on(key == pick["runtime"])
+        shell = pick["runtime"] == "shell"
+        self._pkg_label.setVisible(not shell)
+        self._pkg_edit.setVisible(not shell)
+        self._suggest_box.setVisible(not shell)
+        self._fill_suggestions()
+        folder = pick["isolation"] == "folder"
+        self._net_off.setEnabled(not folder)
+        (self._net_on if self._network_picked() else self._net_off).setChecked(True)
+        self._net_note.setText("Un dossier isolé ne peut pas couper internet : seul un conteneur "
+                               "ou le bac à sable le peut." if folder else
+                               ("Internet reste ouvert pour installer les paquets." if
+                                not self._network_picked() else ""))
+        self._net_note.setVisible(bool(self._net_note.text()))
+        for secs, b in self._time_chips:
+            b.setChecked(secs == pick["timeout"])
+        self._refresh_summary()
+
+    def _fill_suggestions(self) -> None:
+        runtime = self._pick["runtime"]
+        if getattr(self, "_sug_for", None) != runtime:
+            self._sug_for = runtime
+            self._clear(self._suggest)
+            self._sug_chips = {}
+            for i, name in enumerate(self._api.RUNTIMES[runtime]["suggest"]):
+                b = self._chip(name)
+                b.setToolTip(f"Ajouter {name} aux paquets")
+                b.toggled.connect(lambda on, n=name: self._toggle_suggestion(n, on))
+                self._suggest.addWidget(b, i // 6, i % 6)
+                self._sug_chips[name] = b
+        self._sync_suggestions()
+
+    def _packages_typed(self) -> list[str]:
+        return self._api.split_packages(self._pkg_edit.text())
+
+    def _sync_suggestions(self) -> None:
+        bases = {self._api.package_base(p, self._pick["runtime"]) for p in self._packages_typed()}
+        for name, b in self._sug_chips.items():
+            b.blockSignals(True)
+            b.setChecked(name in bases)
+            b.blockSignals(False)
+        self._refresh_summary()
+
+    def _toggle_suggestion(self, name: str, on: bool) -> None:
+        rt = self._pick["runtime"]
+        pkgs = [p for p in self._packages_typed() if self._api.package_base(p, rt) != name]
+        if on:
+            pkgs.append(name)
+        self._pkg_edit.setText(", ".join(pkgs))
+
+    def _refresh_summary(self) -> None:
+        api, pick = self._api, self._pick
+        iso = pick["isolation"]
+        pkgs = [] if pick["runtime"] == "shell" else self._packages_typed()
+        parts = [f"{api.RUNTIMES[pick['runtime']]['label']} "
+                 f"{api.runtime_version(pick['runtime'], iso or 'folder')}".strip(),
+                 api.ISOLATIONS[iso]["label"] if iso else "isolation : vérification…",
+                 (", ".join(pkgs) if pkgs else "aucun paquet"),
+                 "internet autorisé" if self._network_picked() else "internet coupé",
+                 dict(self._TIMEOUTS).get(pick["timeout"], f"{pick['timeout']} s") + " max"]
+        self._summary.setText("  ·  ".join(parts))
+        self._create_btn.setEnabled(bool(iso) and bool(self._name_edit.text().strip()))
+
+    def _create(self) -> None:
+        api, pick = self._api, dict(self._pick, network=self._network_picked())
+        name = self._name_edit.text().strip() or self._default_name()
+        packages = [] if pick["runtime"] == "shell" else self._packages_typed()
+        self._create_btn.setEnabled(False)
+        self._create_btn.setText("CRÉATION…")
+        self._mine.add(api._folder_name(name))     # not one of Jarvis's, when it appears
+
+        def work():
+            try:
+                lab = api.create(name, pick["runtime"], pick["isolation"], packages,
+                                 network=pick["network"], timeout=pick["timeout"])
+            except api.LabError as e:
+                self._failed.emit("", str(e))
+                return
+            self._created.emit(lab.key)
+            try:
+                api.setup(lab)
+            except api.LabError:
+                pass                                   # shown on the bench, in red
+            except Exception as e:                     # noqa: BLE001 — shown, never fatal
+                self._failed.emit(lab.key, str(e))
+
+        threading.Thread(target=work, daemon=True, name="lab-create").start()
+
+    def _on_created(self, key: str) -> None:
+        self._create_btn.setText("CRÉER LE LABO")
+        self._reload()
+        self._show_bench(key)
+        lab = self._labs.get(key)
+        if lab is not None:
+            self._toast.show_message(f"Labo <b style='color:{C.WHITE}'>« {html.escape(lab.name)} »</b> "
+                                     f"créé — préparation de son environnement…", C.PRI, "flask")
+            self.message.emit(f"SYS: Laboratoire — « {lab.name} » créé "
+                              f"({self._api.RUNTIMES[lab.runtime]['label']}, "
+                              f"{self._api.ISOLATIONS[lab.isolation]['label']}).")
+
+    def _on_found(self, found) -> None:
+        self._iso = dict(found)
+        self._refresh_designer()
+
+    # ── The bench ──
+    def _build_bench(self) -> QWidget:
+        w = QWidget()
+        w.setStyleSheet("background: transparent;")
+        col = QVBoxLayout(w)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(12)
+        col.addWidget(self._build_head())
+        col.addWidget(self._build_editor())
+        col.addWidget(self._build_output())
+        col.addWidget(self._build_history())
+        return w
+
+    def _build_head(self) -> Card:
+        card = Card(pad=16)
+        body = card.body
+        body.setSpacing(8)
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        title = QVBoxLayout()
+        title.setSpacing(0)
+        self._lab_name = self._shrinkable(QLabel())
+        self._lab_name.setFont(_display(15, QFont.Weight.Bold))
+        self._lab_name.setStyleSheet(f"color: {C.WHITE}; background: transparent;")
+        title.addWidget(self._lab_name)
+        self._lab_state = self._shrinkable(QLabel())
+        self._lab_state.setFont(_font(7, QFont.Weight.Bold))
+        title.addWidget(self._lab_state)
+        top.addLayout(title, stretch=1)
+        top.addWidget(self._button("DOSSIER", "Ouvrir le dossier du labo", self._open_folder))
+        self._rebuild_btn = self._button("RÉINSTALLER", "Refaire l'environnement du labo et "
+                                         "réinstaller ses paquets", self._rebuild)
+        top.addWidget(self._rebuild_btn)
+        self._del_lab_btn = self._button("SUPPRIMER", "", self._delete_lab, C.MUTED_C)
+        top.addWidget(self._del_lab_btn)
+        body.addLayout(top)
+        self._lab_meta = _text_label(8, C.TEXT_MED)
+        self._lab_meta.setWordWrap(True)
+        body.addWidget(self._lab_meta)
+        self._lab_error = _text_label(8, C.RED)
+        self._lab_error.setWordWrap(True)
+        self._lab_error.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        body.addWidget(self._lab_error)
+
+        self._pkgs_head = self._label("PAQUETS")
+        body.addWidget(self._pkgs_head)
+        self._pkgs_box = QWidget()
+        self._pkgs_box.setStyleSheet("background: transparent;")
+        self._pkgs = QGridLayout(self._pkgs_box)
+        self._pkgs.setContentsMargins(0, 0, 0, 0)
+        self._pkgs.setSpacing(6)
+        self._pkgs.setColumnStretch(4, 1)          # the chips keep their width
+        body.addWidget(self._pkgs_box)
+        self._add_pkg = self._line("Ajouter : httpx, numpy==2.1 …")
+        self._add_pkg.returnPressed.connect(self._install)
+        self._install_btn = self._button("+  INSTALLER", "Installer ces paquets dans le labo "
+                                         "(internet ouvert le temps de l'installation)", self._install)
+        self._pkgs_row = QWidget()
+        self._pkgs_row.setStyleSheet("background: transparent;")
+        row = QHBoxLayout(self._pkgs_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        row.addWidget(self._add_pkg, stretch=1)
+        row.addWidget(self._install_btn)
+        body.addWidget(self._pkgs_row)
+
+        body.addWidget(self._label("PENDANT LES ESSAIS"))
+        self._b_net_off, self._b_net_on = self._chip("Internet coupé"), self._chip("Internet autorisé")
+        group = QButtonGroup(card)
+        for b, on in ((self._b_net_off, False), (self._b_net_on, True)):
+            group.addButton(b)
+            b.clicked.connect(lambda _=False, v=on: self._configure(network=v))
+        group = QButtonGroup(card)
+        self._b_time = []
+        for secs, text in self._TIMEOUTS:
+            b = self._chip(f"{text} max")
+            group.addButton(b)
+            b.clicked.connect(lambda _=False, v=secs: self._configure(timeout=v))
+            self._b_time.append((secs, b))
+        body.addLayout(self._row(self._b_net_off, self._b_net_on, _text_label(8, C.BORDER_B, "│"),
+                                 *(b for _, b in self._b_time)))
+        return card
+
+    def _build_editor(self) -> Card:
+        card = Card("Fichiers", pad=14)
+        self._new_file_link = card.add_link("+ FICHIER", self._ask_new_file)
+        self._new_file_link.setToolTip("Créer un fichier dans le labo")
+        self._variant_link = card.add_link("⧉ VARIANTE", self._make_variant)
+        self._variant_link.setToolTip("Copier ce fichier en variante, pour essayer une autre "
+                                      "version et la comparer")
+        self._del_file_link = card.add_link("✕ SUPPRIMER", self._delete_file)
+        for link in (self._variant_link, self._del_file_link):
+            link.setStyleSheet(link.styleSheet() + f"QPushButton:disabled {{ color: {C.TEXT_DIM}; }}")
+        body = card.body
+        body.setSpacing(8)
+        tabs = QScrollArea()
+        tabs.setWidgetResizable(True)
+        tabs.setFrameShape(QFrame.Shape.NoFrame)
+        tabs.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        tabs.setFixedHeight(36)
+        tabs.setStyleSheet(self._scroll_css)
+        inner = QWidget()
+        inner.setStyleSheet("background: transparent;")
+        self._tabs = QHBoxLayout(inner)
+        self._tabs.setContentsMargins(0, 0, 0, 4)
+        self._tabs.setSpacing(6)
+        tabs.setWidget(inner)
+        body.addWidget(tabs)
+        self._tab_group = QButtonGroup(card)
+        self._tab_btns: dict[str, QPushButton] = {}
+        self._new_file_edit = self._line("nom du fichier, ex. essai.py — Entrée pour créer")
+        self._new_file_edit.returnPressed.connect(self._create_file)
+        self._new_file_edit.hide()
+        body.addWidget(self._new_file_edit)
+
+        self._editor = _CodeEdit()
+        self._editor.setMinimumHeight(260)
+        self._editor.setStyleSheet(f"""
+            QPlainTextEdit {{ background: {C.INPUT}; color: {C.TEXT};
+                border: 1px solid {C.BORDER}; border-radius: 4px; padding: 6px;
+                selection-background-color: {C.PRI_DIM}; }}
+            QPlainTextEdit:focus {{ border: 1px solid {C.PRI_DIM}; }}
+        """ + self._scroll_css.replace("QScrollArea", "QPlainTextEdit"))
+        self._editor.textChanged.connect(self._edited)
+        self._editor.save_asked.connect(self._save_file)
+        body.addWidget(self._editor)
+        self._reload_bar = QPushButton("Ce fichier a changé sur le disque (Jarvis l'a peut-être "
+                                       "modifié) — cliquer pour recharger")
+        self._reload_bar.setFont(_font(8))
+        self._reload_bar.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._reload_bar.setStyleSheet(f"QPushButton {{ background: {C.WARN_BG}; color: {C.ACC2}; "
+                                       f"border: 1px solid {C.ACC2}; border-radius: 4px; "
+                                       f"padding: 5px 10px; text-align: left; }}")
+        self._reload_bar.clicked.connect(lambda: self._open_file(self._file))
+        self._reload_bar.hide()
+        body.addWidget(self._reload_bar)
+
+        run = QHBoxLayout()
+        run.setSpacing(6)
+        self._run_btn = self._primary("▶  EXÉCUTER", self._run, h=30)
+        self._run_btn.setToolTip("Enregistrer puis exécuter ce fichier dans le labo")
+        run.addWidget(self._run_btn)
+        self._args = self._line("arguments (facultatif)")
+        self._args.returnPressed.connect(self._run)
+        run.addWidget(self._args, stretch=1)
+        self._cmp_btn = self._button("⇄  COMPARER", "Exécuter plusieurs versions à la suite et "
+                                     "les comparer : durée, réussite, même sortie",
+                                     self._toggle_compare, h=30)
+        self._cmp_btn.setCheckable(True)
+        run.addWidget(self._cmp_btn)
+        self._stop_btn = self._button("■  ARRÊTER", "Arrêter ce qui tourne dans le labo",
+                                      self._stop, C.MUTED_C, h=30)
+        self._stop_btn.hide()
+        run.addWidget(self._stop_btn)
+        body.addLayout(run)
+        self._file_state = _text_label(8, C.TEXT_DIM)
+        self._file_state.setWordWrap(True)
+        body.addWidget(self._file_state)
+
+        self._cmp_box = QFrame()
+        self._cmp_box.setObjectName("LabCompare")
+        self._cmp_box.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self._cmp_box.setStyleSheet(f"QFrame#LabCompare {{ background: {C.PANEL2}; "
+                                    f"border: 1px solid {C.BORDER}; border-radius: 6px; }}")
+        box = QVBoxLayout(self._cmp_box)
+        box.setContentsMargins(12, 10, 12, 10)
+        box.setSpacing(8)
+        how = _text_label(8, C.TEXT_MED, "Coche les versions à comparer (deux ou plus) : "
+                                         "chacune est exécutée à tour de rôle.")
+        how.setWordWrap(True)
+        box.addWidget(how)
+        cmp_files = QWidget()
+        cmp_files.setStyleSheet("background: transparent;")
+        self._cmp_files = QGridLayout(cmp_files)
+        self._cmp_files.setContentsMargins(0, 0, 0, 0)
+        self._cmp_files.setSpacing(6)
+        self._cmp_files.setColumnStretch(4, 1)
+        box.addWidget(cmp_files)
+        self._cmp_checks: dict[str, QPushButton] = {}
+        group = QButtonGroup(self._cmp_box)
+        self._cmp_runs = []
+        for n in (1, 3, 5):
+            b = self._chip(f"{n} essai{'s' if n > 1 else ''}")
+            group.addButton(b)
+            self._cmp_runs.append((n, b))
+        self._cmp_runs[1][1].setChecked(True)
+        self._cmp_go = self._primary("LANCER LA COMPARAISON", self._compare, h=28)
+        row = self._row(*(b for _, b in self._cmp_runs))
+        row.addWidget(self._cmp_go)
+        box.addLayout(row)
+        self._cmp_box.hide()
+        body.addWidget(self._cmp_box)
+        return card
+
+    def _build_output(self) -> Card:
+        card = Card("Sortie", pad=14)
+        self._out_state = self._shrinkable(_caps(7, C.TEXT_DIM, spacing=1.0))
+        self._out_state.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        card.head.addWidget(self._out_state, stretch=1)
+        clear = card.add_link("EFFACER", lambda: (self._console.clear(), self._results_box.hide()))
+        clear.setToolTip("Vider la console")
+        body = card.body
+        self._console = QPlainTextEdit()
+        self._console.setReadOnly(True)
+        self._console.setFont(_mono(9))
+        self._console.setMaximumBlockCount(5000)
+        self._console.setMinimumHeight(190)
+        self._console.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self._console.setPlaceholderText("Ce que le code affiche apparaît ici, au fur et à mesure.")
+        self._console.setStyleSheet(f"""
+            QPlainTextEdit {{ background: {C.INPUT}; color: {C.TEXT};
+                border: 1px solid {C.BORDER}; border-radius: 4px; padding: 6px; }}
+        """ + self._scroll_css.replace("QScrollArea", "QPlainTextEdit"))
+        body.addWidget(self._console)
+        self._results_box = QWidget()
+        self._results_box.setStyleSheet("background: transparent;")
+        res = QVBoxLayout(self._results_box)
+        res.setContentsMargins(0, 4, 0, 0)
+        res.setSpacing(6)
+        res.addWidget(self._label("COMPARAISON"))
+        grid_box = QWidget()
+        grid_box.setStyleSheet("background: transparent;")
+        self._results = QGridLayout(grid_box)
+        self._results.setContentsMargins(0, 0, 0, 0)
+        self._results.setHorizontalSpacing(14)
+        self._results.setVerticalSpacing(4)
+        res.addWidget(grid_box)
+        self._verdict = _text_label(9, C.WHITE)
+        self._verdict.setWordWrap(True)
+        res.addWidget(self._verdict)
+        self._results_box.hide()
+        body.addWidget(self._results_box)
+        return card
+
+    def _build_history(self) -> Card:
+        card = Card("Historique", pad=14)
+        box = QWidget()
+        box.setStyleSheet("background: transparent;")
+        self._hist = QVBoxLayout(box)
+        self._hist.setContentsMargins(0, 0, 0, 0)
+        self._hist.setSpacing(3)
+        card.body.addWidget(box)
+        self._hist_empty = _text_label(8, C.TEXT_DIM, "Rien d'exécuté pour l'instant.")
+        card.body.addWidget(self._hist_empty)
+        return card
+
+    # ── Reading the labs ──
+    def _reload(self) -> None:
+        """The labs from disk: the strip, the counts, and the bench of the one
+        open — its editor is left alone while it holds unsaved typing."""
+        api = self._api
+        self._stamp = api.stamp()
+        labs = api.list_labs()
+        self._labs = {lab.key: lab for lab in labs}
+        order = [lab.key for lab in labs]
+        if set(order) != set(self._order):
+            self._order = order
+            self._clear(self._strip)
+            self._chips = {}
+            for key in order:
+                chip = _LabChip(key)
+                chip.clicked.connect(self._show_bench)
+                self._strip.addWidget(chip)
+                self._chips[key] = chip
+            self._strip.addStretch()
+        for key, chip in self._chips.items():
+            lab = self._labs[key]
+            chip.set_lab(lab, api.RUNTIMES[lab.runtime]["label"].upper(),
+                         api.ISOLATIONS[lab.isolation]["short"], api.busy(lab))
+            chip.set_on(key == self._key and self._on_bench())
+        self._strip_scroll.setVisible(bool(labs))
+        n = len(labs)
+        self._count.setText(f"{n} LABO{'S' if n > 1 else ''}" if n else "AUCUN LABO")
+        if self._key and self._key not in self._labs:
+            self._key, self._file = "", ""
+            if labs:
+                self._show_bench(order[0])
+            else:
+                self._new_lab()
+        elif self._key:
+            self._fill_bench()
+
+    def _poll(self) -> None:
+        if self._api.stamp() != self._stamp:
+            self._reload()
+        elif self._key and self._file:
+            self._check_file_on_disk()
+
+    def _lab(self):
+        return self._labs.get(self._key)
+
+    def _show_bench(self, key: str) -> None:
+        if key not in self._labs:
+            return
+        if key != self._key:
+            self._save_file(quiet=True)
+            self._key, self._file = key, ""
+            self._console.clear()
+            self._results_box.hide()
+            self._out_state.setText("")
+            self._cmp_btn.setChecked(False)
+            self._cmp_box.hide()
+            self._new_file_edit.hide()
+            self._confirm = ""
+        self._show_page(bench=True)
+        for k, chip in self._chips.items():
+            chip.set_on(k == key)
+        self._fill_bench()
+        last = next(iter(self._api.history(self._labs[key], 1)), None)
+        if last is not None and not self._console.toPlainText():
+            self._show_record(last)
+
+    def _fill_bench(self) -> None:
+        api, lab = self._api, self._lab()
+        if lab is None:
+            return
+        working = api.busy(lab)
+        self._lab_name.setText(lab.name)
+        self._lab_name.setToolTip(lab.name)
+        if working:
+            state, colour = working.upper(), C.ACC2
+        elif lab.status == "ready":
+            state, colour = "PRÊT", C.GREEN
+        elif lab.status == "error":
+            state, colour = "ERREUR", C.RED
+        else:
+            state, colour = "PRÉPARATION INTERROMPUE", C.ACC2
+        self._lab_state.setText(f"●  {_short(state, 40)}")
+        self._lab_state.setStyleSheet(f"color: {colour}; background: transparent;")
+        created = lab.created[:10].split("-")
+        self._lab_meta.setText("  ·  ".join(x for x in (
+            f"{api.RUNTIMES[lab.runtime]['label']} {api.runtime_version(lab.runtime, lab.isolation)}",
+            api.ISOLATIONS[lab.isolation]["label"],
+            f"créé le {created[2]}/{created[1]}/{created[0]}" if len(created) == 3 else "",
+            lab.description) if x))
+        self._lab_meta.setToolTip(str(lab.path))
+        error = lab.error if lab.status == "error" else (
+            "La préparation n'est pas allée au bout (Jarvis a été fermé ?) : RÉINSTALLER la reprend."
+            if lab.status == "setup" and not working else "")
+        self._lab_error.setText(error)
+        self._lab_error.setVisible(bool(error))
+        self._style_delete_lab()
+
+        shell = lab.runtime == "shell"
+        for w in (self._pkgs_head, self._pkgs_box, self._pkgs_row):
+            w.setVisible(not shell)
+        if not shell:
+            self._clear(self._pkgs)
+            if not lab.packages:
+                self._pkgs.addWidget(_text_label(8, C.TEXT_DIM, "Aucun paquet : ajoute-en ci-dessous."),
+                                     0, 0, 1, 4)
+            for i, spec in enumerate(lab.packages):
+                b = self._chip(f"{spec}   ✕", checkable=False)
+                b.setToolTip(f"Retirer {spec} du labo")
+                b.clicked.connect(lambda _=False, s=spec: self._uninstall(s))
+                b.setEnabled(not working)
+                self._pkgs.addWidget(b, i // 4, i % 4)
+        folder = lab.isolation == "folder"
+        self._b_net_off.setEnabled(not folder)
+        self._b_net_off.setToolTip("Un dossier isolé ne peut pas couper internet" if folder else "")
+        (self._b_net_on if lab.network or folder else self._b_net_off).setChecked(True)
+        for secs, b in self._b_time:
+            b.setChecked(secs == lab.timeout)
+
+        files = api.files(lab)
+        if list(self._tab_btns) != files:
+            for b in self._tab_btns.values():
+                self._tab_group.removeButton(b)
+            self._clear(self._tabs)
+            self._tab_btns = {}
+            for name in files:
+                b = self._chip(name)
+                b.setFont(_mono(9))
+                self._tab_group.addButton(b)
+                b.clicked.connect(lambda _=False, n=name: self._open_file(n))
+                self._tabs.addWidget(b)
+                self._tab_btns[name] = b
+            self._tabs.addStretch()
+            self._fill_compare_files(files)
+        if self._file not in files:
+            runnable = [f for f in files if Path(f).suffix in api._RUN_BY_SUFFIX]
+            self._open_file((runnable or files or [""])[0])
+        elif self._file:
+            self._tab_btns[self._file].setChecked(True)
+            self._check_file_on_disk()
+        self._fill_history(lab)
+        self._set_working(bool(working))
+
+    def _set_working(self, working: bool) -> None:
+        lab = self._lab()
+        ready = lab is not None and lab.status == "ready"
+        self._run_btn.setEnabled(ready and not working and bool(self._file))
+        self._cmp_go.setEnabled(ready and not working)
+        self._install_btn.setEnabled(ready and not working)
+        self._add_pkg.setEnabled(ready and not working)
+        self._rebuild_btn.setEnabled(not working)
+        self._stop_btn.setVisible(working)
+        self._cmp_btn.setVisible(not working)
+
+    # ── Files ──
+    def _open_file(self, name: str) -> None:
+        """`name` in the editor, read from disk (the file open before it is
+        saved first; the same one read again loses what was typed)."""
+        lab = self._lab()
+        if lab is None:
+            return
+        if name != self._file:
+            self._save_file(quiet=True)
+        self._file = name
+        self._reload_bar.hide()
+        self._loading = True
+        try:
+            if name:
+                self._editor.setPlainText(self._api.read_file(lab, name))
+                self._file_mtime = (lab.path / name).stat().st_mtime
+            else:
+                self._editor.setPlainText("")
+        except (self._api.LabError, OSError) as e:
+            self._editor.setPlainText("")
+            self._toast.show_message(html.escape(str(e)), C.ACC2, "flask")
+        finally:
+            self._loading = False
+        self._saved_text = self._editor.toPlainText()
+        self._editor.setEnabled(bool(name))
+        if name in self._tab_btns:
+            self._tab_btns[name].setChecked(True)
+        self._variant_link.setEnabled(bool(name))
+        self._style_delete_file()
+        self._set_file_state()
+        lab_ready = lab.status == "ready" and not self._api.busy(lab)
+        self._run_btn.setEnabled(lab_ready and bool(name))
+        self._run_btn.setText(f"▶  EXÉCUTER {_short(name, 22).upper()}" if name else "▶  EXÉCUTER")
+
+    def _edited(self) -> None:
+        if not self._loading:
+            self._set_file_state()
+
+    def _dirty(self) -> bool:
+        """The editor holds something the file does not (compared, not
+        flagged: undoing back to the saved text is not a change)."""
+        return bool(self._file) and self._editor.toPlainText() != self._saved_text
+
+    def _forget_typing(self) -> None:
+        self._saved_text = self._editor.toPlainText()
+
+    def _set_file_state(self) -> None:
+        dirty = self._dirty()
+        if not self._file:
+            self._file_state.setText("Aucun fichier : + FICHIER pour en créer un.")
+        elif dirty:
+            self._file_state.setText(f"●  {self._file} — modifié, Ctrl+S pour enregistrer "
+                                     f"(enregistré aussi avant chaque exécution)")
+        else:
+            self._file_state.setText(f"{self._file} — enregistré")
+        self._file_state.setStyleSheet(f"color: {C.ACC2 if dirty else C.TEXT_DIM}; "
+                                       f"background: transparent;")
+
+    def _save_file(self, quiet: bool = False) -> bool:
+        lab = self._lab()
+        if lab is None or not self._dirty():
+            return True
+        text = self._editor.toPlainText()
+        try:
+            path = self._api.write_file(lab, self._file, text)
+        except (self._api.LabError, OSError) as e:
+            self._toast.show_message(html.escape(str(e)), C.RED, "flask")
+            return False
+        self._file_mtime = path.stat().st_mtime
+        self._saved_text = text
+        self._reload_bar.hide()
+        self._set_file_state()
+        if not quiet:
+            self._toast.show_message(f"<b style='color:{C.WHITE}'>{html.escape(self._file)}</b> "
+                                     f"enregistré.", C.PRI, "flask")
+        return True
+
+    def _check_file_on_disk(self) -> None:
+        """The file open was changed outside the page (by Jarvis, another
+        editor): read again — or, while it holds typing, ask first."""
+        lab = self._lab()
+        try:
+            mtime = (lab.path / self._file).stat().st_mtime
+        except (OSError, AttributeError):
+            return
+        if mtime == self._file_mtime:
+            return
+        if self._dirty():
+            self._reload_bar.show()
+        else:
+            self._open_file(self._file)
+
+    def _ask_new_file(self) -> None:
+        lab = self._lab()
+        if lab is None:
+            return
+        suffix = Path(self._api.RUNTIMES[lab.runtime]["starter"]).suffix
+        self._new_file_edit.setText(f"essai{suffix}")
+        self._new_file_edit.show()
+        self._new_file_edit.setFocus()
+        self._new_file_edit.setSelection(0, len("essai"))
+
+    def _create_file(self) -> None:
+        lab, name = self._lab(), self._new_file_edit.text().strip()
+        self._new_file_edit.hide()
+        if lab is None or not name:
+            return
+        if (lab.path / name).exists():
+            self._open_file(name)
+            return
+        try:
+            self._api.write_file(lab, name, "")
+        except self._api.LabError as e:
+            self._toast.show_message(html.escape(str(e)), C.ACC2, "flask")
+            return
+        self._reload()
+        self._open_file(name)
+
+    def _make_variant(self) -> None:
+        lab = self._lab()
+        if lab is None or not self._file:
+            return
+        self._save_file(quiet=True)
+        name = self._api.variant_name(lab, self._file)
+        self._api.write_file(lab, name, self._editor.toPlainText())
+        self._reload()
+        self._open_file(name)
+        self._toast.show_message(f"<b style='color:{C.WHITE}'>{html.escape(name)}</b> : une copie "
+                                 f"à modifier, puis ⇄ COMPARER.", C.PRI, "flask")
+
+    def _style_delete_file(self) -> None:
+        armed = self._confirm == f"file:{self._file}"
+        self._del_file_link.setText("CONFIRMER ✕" if armed else "✕ SUPPRIMER")
+        self._del_file_link.setToolTip(f"Supprimer {self._file} pour de bon" if self._file else "")
+        self._del_file_link.setEnabled(bool(self._file))
+
+    def _delete_file(self) -> None:
+        lab = self._lab()
+        if lab is None or not self._file:
+            return
+        if self._confirm != f"file:{self._file}":
+            self._arm(f"file:{self._file}")
+            self._style_delete_file()
+            return
+        self._confirm = ""
+        self._api.delete_file(lab, self._file)
+        self._toast.show_message(f"{html.escape(self._file)} supprimé.", C.MUTED_C, "flask")
+        self._file = ""
+        self._forget_typing()
+        self._reload()
+
+    def _arm(self, what: str) -> None:
+        self._confirm = what
+        QTimer.singleShot(4000, lambda w=what: self._disarm(w))
+
+    def _disarm(self, what: str) -> None:
+        if self._confirm == what:
+            self._confirm = ""
+            self._style_delete_file()
+            self._style_delete_lab()
+
+    # ── Work in the lab (on a thread; its lines come through _listen) ──
+    def _start(self, label: str, fn) -> None:
+        """Run fn(lab) off the Qt thread; a LabError is shown in a message."""
+        lab = self._lab()
+        if lab is None:
+            return
+        self._mine.add(lab.key)
+
+        def work():
+            try:
+                fn(lab)
+            except self._api.LabError as e:
+                self._failed.emit(lab.key, str(e))
+            except Exception as e:                         # noqa: BLE001 — shown, never fatal
+                self._failed.emit(lab.key, f"{label} : {e}")
+
+        threading.Thread(target=work, daemon=True, name=f"lab-{label}").start()
+
+    def _run(self) -> None:
+        if not self._run_btn.isEnabled() or not self._save_file(quiet=True):
+            return
+        name, args = self._file, self._args.text()
+        self._start("exécution", lambda lab: self._api.run(lab, name, args=args))
+
+    def _toggle_compare(self, on: bool) -> None:
+        self._cmp_box.setVisible(on)
+        if on:
+            self._fill_compare_files(list(self._tab_btns))
+
+    def _fill_compare_files(self, files: list[str]) -> None:
+        runnable = [f for f in files if Path(f).suffix in self._api._RUN_BY_SUFFIX]
+        was = {n for n, b in self._cmp_checks.items() if b.isChecked()}
+        self._clear(self._cmp_files)
+        self._cmp_checks = {}
+        if not was:
+            # The file open and the newest variant: the comparison one expects.
+            variants = [f for f in runnable if f.startswith("variante_")]
+            was = {self._file, *(variants[-1:] or runnable[1:2])}
+        for i, name in enumerate(runnable):
+            b = self._chip(name)
+            b.setFont(_mono(9))
+            b.setChecked(name in was)
+            self._cmp_files.addWidget(b, i // 4, i % 4)
+            self._cmp_checks[name] = b
+        if len(runnable) < 2:
+            self._cmp_files.addWidget(_text_label(8, C.ACC2, "Il faut au moins deux fichiers : "
+                                                  "⧉ VARIANTE copie celui-ci."), 1, 0, 1, 4)
+
+    def _compare(self) -> None:
+        if not self._save_file(quiet=True):
+            return
+        names = [n for n, b in self._cmp_checks.items() if b.isChecked()]
+        if len(names) < 2:
+            self._toast.show_message("Coche au moins deux fichiers à comparer.", C.ACC2, "flask")
+            return
+        runs = next(n for n, b in self._cmp_runs if b.isChecked())
+        args = self._args.text()
+        self._start("comparaison", lambda lab: self._api.compare(lab, names, runs, args))
+
+    def _install(self) -> None:
+        pkgs = self._api.split_packages(self._add_pkg.text())
+        if not pkgs or not self._install_btn.isEnabled():
+            return
+        self._add_pkg.clear()
+        self._start("installation", lambda lab: self._api.install(lab, pkgs))
+
+    def _uninstall(self, spec: str) -> None:
+        self._start("désinstallation", lambda lab: self._api.uninstall(lab, spec))
+
+    def _rebuild(self) -> None:
+        self._start("préparation", lambda lab: self._api.setup(lab))
+
+    def _stop(self) -> None:
+        lab = self._lab()
+        if lab is not None:
+            self._api.stop(lab)
+
+    def _configure(self, network: bool | None = None, timeout: int | None = None) -> None:
+        lab = self._lab()
+        if lab is not None:
+            self._api.configure(lab, network=network, timeout=timeout)
+            self._reload()
+
+    def _open_folder(self) -> None:
+        lab = self._lab()
+        if lab is not None:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(lab.path)))
+
+    def _style_delete_lab(self) -> None:
+        armed = self._confirm == f"lab:{self._key}"
+        self._del_lab_btn.setText("CONFIRMER LA SUPPRESSION" if armed else "SUPPRIMER")
+        self._del_lab_btn.setToolTip("" if armed else "Supprimer le labo et tout son dossier "
+                                                       "(fichiers, environnement, historique)")
+        if armed:
+            self._del_lab_btn.setStyleSheet(f"QPushButton {{ background: {C.RED}; color: {C.WHITE}; "
+                                            f"border: none; border-radius: 6px; padding: 0 12px; }}")
+        else:
+            self._del_lab_btn.setStyleSheet(_ghost_style(C.MUTED_C).replace(
+                "text-align: left", "text-align: center"))
+
+    def _delete_lab(self) -> None:
+        lab = self._lab()
+        if lab is None:
+            return
+        if self._confirm != f"lab:{lab.key}":
+            self._arm(f"lab:{lab.key}")
+            self._style_delete_lab()
+            return
+        self._confirm = ""
+        self._forget_typing()
+        name = lab.name
+
+        def work():
+            try:
+                self._api.delete(lab)
+            except OSError as e:
+                self._failed.emit("", f"Le dossier n'a pas pu être supprimé : {e}")
+
+        threading.Thread(target=work, daemon=True, name="lab-delete").start()
+        self._toast.show_message(f"Labo <b style='color:{C.WHITE}'>« {html.escape(name)} »</b> "
+                                 f"supprimé.", C.MUTED_C, "flask")
+        self.message.emit(f"SYS: Laboratoire — « {name} » supprimé.")
+
+    # ── What comes back from the work ──
+    def _listen(self, key: str, kind: str, text: str) -> None:
+        """From any thread: lines wait for the next flush (which keeps those
+        of the lab on the bench), the rest goes to the Qt thread as a signal."""
+        if kind in ("line", "busy"):
+            with self._lines_lock:
+                self._lines.append((key, text if kind == "line" else None))
+            if kind == "line":
+                return
+        try:
+            self._event.emit(key, kind, text)
+        except RuntimeError:                  # the page is gone
+            self._api.unsubscribe(self._listen)
+
+    def _flush(self) -> None:
+        with self._lines_lock:
+            items, self._lines = self._lines, []
+        batch: list[str] = []
+        for key, text in items:
+            if key != self._key:
+                continue
+            if text is None:                       # new work: a clean console
+                batch = []
+                self._console.clear()
+                self._results_box.hide()
+            else:
+                batch.append(text)
+        if batch:
+            self._console.appendPlainText("\n".join(batch))
+            self._console.verticalScrollBar().setValue(self._console.verticalScrollBar().maximum())
+
+    def _on_event(self, key: str, kind: str, text: str) -> None:
+        if kind == "busy":
+            if key == self._key:
+                self._flush()
+                self._out_state.setText(f"EN COURS  ·  {_short(text, 46).upper()}")
+                self._out_state.setStyleSheet(f"color: {C.ACC2}; background: transparent;")
+            self._reload()
+            return
+        if kind == "idle":
+            self._flush()
+            self._reload()
+            lab = self._labs.get(key)
+            if key == self._key and lab is not None:
+                last = next(iter(self._api.history(lab, 1)), None)
+                if last is not None:
+                    self._show_record(last, live=True)
+            if key in self._mine and lab is not None:
+                self._mine.discard(key)
+                self.message.emit(f"SYS: Laboratoire « {lab.name} » — {text}")
+            return
+        # 'changed' — a lab no one made here is Jarvis's: said, and shown when
+        # the page had none.
+        new = key not in self._labs and key not in self._mine
+        self._reload()
+        lab = self._labs.get(key)
+        if new and lab is not None:
+            self._toast.show_message(f"Jarvis a créé le labo <b style='color:{C.WHITE}'>"
+                                     f"« {html.escape(lab.name)} »</b>.", C.PURPLE, "flask")
+            if not self._key:
+                self._show_bench(key)
+
+    def _on_failed(self, _key: str, text: str) -> None:
+        self._create_btn.setText("CRÉER LE LABO")
+        self._refresh_summary()
+        self._toast.show_message(html.escape(text), C.RED, "flask")
+        self._reload()
+
+    def _show_record(self, rec: dict, live: bool = False) -> None:
+        """A run of the history in the console — its output, and the table of
+        a comparison."""
+        ok = rec.get("exit") == 0 and not rec.get("timed_out") and not rec.get("stopped")
+        self._out_state.setText(f"{'✓' if ok else '✕'}  {_short(self._api.describe(rec), 60).upper()}")
+        self._out_state.setToolTip(self._api.describe(rec))
+        self._out_state.setStyleSheet(f"color: {C.GREEN if ok else C.RED}; background: transparent;")
+        if not live:
+            self._console.setPlainText(rec.get("output", "") or "(rien d'affiché)")
+        elif not self._console.toPlainText().strip():
+            self._console.setPlainText(rec.get("output", "") or "(rien d'affiché)")
+        self._fill_results(rec if rec.get("kind") == "compare" else None)
+
+    def _fill_results(self, rec: dict | None) -> None:
+        self._clear(self._results)
+        if not rec or not rec.get("results"):
+            self._results_box.hide()
+            return
+        heads = ("VERSION", "ÉTAT", "MÉDIANE", "MIN – MAX", "")
+        for c, h in enumerate(heads):
+            lbl = _caps(7, C.TEXT_DIM, spacing=1.0)
+            lbl.setText(h)
+            self._results.addWidget(lbl, 0, c)
+        fastest = min((r["median"] for r in rec["results"] if r["ok"]), default=None)
+        fmt = self._api.fmt_seconds
+        for i, r in enumerate(rec["results"], start=1):
+            name = QLabel(r["target"])
+            name.setFont(_mono(9))
+            name.setStyleSheet(f"color: {C.WHITE}; background: transparent;")
+            state = _text_label(8, C.GREEN if r["ok"] else C.RED,
+                                "réussi" if r["ok"] else f"erreur ({', '.join(map(str, set(r['exits'])))})")
+            med = _text_label(9, C.PRI if r["median"] == fastest else C.TEXT, fmt(r["median"]))
+            med.setFont(_display(11, QFont.Weight.Bold, tabular=True))
+            span = _text_label(8, C.TEXT_MED, f"{fmt(r['min'])} – {fmt(r['max'])}  ·  {r['runs']}×")
+            out = QPushButton("voir la sortie")
+            out.setFont(_font(7))
+            out.setCursor(Qt.CursorShape.PointingHandCursor)
+            out.setStyleSheet(f"QPushButton {{ background: transparent; color: {C.PRI}; border: none; }}"
+                              f"QPushButton:hover {{ color: {C.WHITE}; }}")
+            out.clicked.connect(lambda _=False, t=r["target"], o=r.get("output", ""):
+                                self._console.setPlainText(f"── {t}\n{o}"))
+            for c, w in enumerate((name, state, med, span, out)):
+                self._results.addWidget(w, i, c)
+        self._results.setColumnStretch(4, 1)
+        self._verdict.setText(rec.get("verdict") or self._api.verdict(rec))
+        self._results_box.show()
+
+    def _fill_history(self, lab) -> None:
+        records = self._api.history(lab, 12)
+        self._clear(self._hist)
+        self._hist_empty.setVisible(not records)
+        for rec in records:
+            ok = rec.get("exit") == 0 and not rec.get("timed_out") and not rec.get("stopped")
+            glyph = self._KIND_GLYPH.get(rec.get("kind"), "·")
+            text = self._api.describe(rec)
+            b = self._shrinkable(QPushButton(f"{rec.get('at', '')[11:16]}   {glyph}   {text}"))
+            b.setFont(_font(8))
+            b.setFixedHeight(26)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setToolTip(f"{text}\nClic : afficher sa sortie")
+            b.setStyleSheet(f"""
+                QPushButton {{ background: transparent; color: {C.TEXT if ok else C.MUTED_C};
+                    border: none; border-bottom: 1px solid {C.BORDER}; text-align: left;
+                    padding: 0 4px; }}
+                QPushButton:hover {{ color: {C.PRI}; background: {C.PANEL2}; }}
+            """)
+            b.clicked.connect(lambda _=False, r=rec: self._show_record(r))
+            self._hist.addWidget(b)
+
+    # ── Opening on a lab (Jarvis's `open`), the page on screen ──
+    def open_lab(self, key: str = "") -> None:
+        self._reload()
+        if key in self._labs:
+            self._show_bench(key)
+
+    def eventFilter(self, obj, e):
+        if obj is self._stage and e.type() == QEvent.Type.Resize:
+            self._scroll.setGeometry(self._stage.rect())
+            if self._toast.isVisible():
+                self._toast.place()
+        return super().eventFilter(obj, e)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._reload()
+        self._poll_timer.start()
+
+    def hideEvent(self, e):
+        self._poll_timer.stop()
+        self._save_file(quiet=True)
+        super().hideEvent(e)
+
+
 class MainWindow(QMainWindow):
     _log_sig        = pyqtSignal(str)
     _state_sig      = pyqtSignal(str)
@@ -6818,6 +8428,8 @@ class MainWindow(QMainWindow):
     _task_start_sig = pyqtSignal(str, str)   # (task id, label) — a tool started
     _task_end_sig   = pyqtSignal(str, bool)  # (task id, ok) — it finished
     _image_sig      = pyqtSignal(str, str)   # (file path, title) — chart / image
+    _open_lab_sig   = pyqtSignal(str)        # (lab folder) — the lab tool's `open`
+    _open_editor_sig = pyqtSignal(str, str, str)   # (path, request, mode) — the editor tool
     _media_close_sig = pyqtSignal()
     _slow_sig       = pyqtSignal(object)     # dashboard figures read off the UI thread
 
@@ -6866,6 +8478,8 @@ class MainWindow(QMainWindow):
         self.player            = None   # the JarvisUI wrapping this window, set by it
         self._direction_page: DirectionPage | None = None   # built on first use
         self._graph_page: MemoryGraphPage | None = None     # the same
+        self._lab_page: LabPage | None = None               # the same
+        self._editor_page = None                            # ui_editor.EditorPage, the same
         self._lecture = None                 # actions.lecture.Lecture while a lecture is heard
         self._lecture_was_muted = False      # the microphone as it was before it
         self._lecture_timer: QTimer | None = None
@@ -7141,7 +8755,7 @@ class MainWindow(QMainWindow):
         self._right_panel = self._build_right_panel()
 
         body = QHBoxLayout()
-        body.setContentsMargins(14, 14, 14, 14)
+        body.setContentsMargins(_GUTTER, _GUTTER, _GUTTER, _GUTTER)
         body.setSpacing(12)
         body.addWidget(self._mode_stack, stretch=1)
         body.addWidget(self._right_panel)
@@ -7228,6 +8842,8 @@ class MainWindow(QMainWindow):
         self._task_start_sig.connect(self._task_bar.start)
         self._task_end_sig.connect(self._task_bar.finish)
         self._image_sig.connect(self._on_image_show)
+        self._open_lab_sig.connect(self._open_lab)
+        self._open_editor_sig.connect(self._open_editor)
         self._media_close_sig.connect(self._close_media)
         self._cam_stop = threading.Event()
 
@@ -8088,6 +9704,12 @@ class MainWindow(QMainWindow):
         self._graph_btn = nav("graph", "Graphe mémoire",
                               "Les conversations sauvegardées, et les liens que tu traces entre elles",
                               self._toggle_graph, checkable=True)
+        self._lab_btn = nav("flask", "Laboratoire",
+                            "Des environnements isolés pour installer, tester et comparer du code",
+                            self._toggle_lab, checkable=True)
+        self._editor_btn = nav("code", "Éditeur",
+                               "Un mini VS Code : tes fichiers, un terminal, et Claude pour coder",
+                               self._toggle_editor, checkable=True)
         nav("chip", "AI Engine", "Claude or Gemini only, models, usage", self._open_claude_panel)
         self._plug_btn = nav("blocks", "Plugins", "Turn plugins on or off",
                              self._open_plugin_manager)
@@ -8154,7 +9776,9 @@ class MainWindow(QMainWindow):
         w.setStyleSheet(f"QWidget#Topbar {{ background: {C.DARK}; "
                         f"border-bottom: 1px solid {C.BORDER}; }}")
         grid = QGridLayout(w)
-        grid.setContentsMargins(20, 0, 20, 0)
+        # The margin of the cards below (_GUTTER): the pill starts where the
+        # first card does, the user button ends where the conversation does.
+        grid.setContentsMargins(_GUTTER, 0, _GUTTER, 0)
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(2, 1)
 
@@ -8209,7 +9833,10 @@ class MainWindow(QMainWindow):
             b.setCheckable(checkable)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setToolTip(tip)
-            b.setStyleSheet(_ghost_style().replace("padding: 0 12px", "padding: 0"))
+            # _ghost_style sets rows of text on the left; an icon alone goes in
+            # the middle of its square.
+            b.setStyleSheet(_ghost_style().replace("text-align: left; padding: 0 12px",
+                                                   "text-align: center; padding: 0"))
             b.clicked.connect(slot)
             right.addWidget(b)
             return b
@@ -8246,7 +9873,7 @@ class MainWindow(QMainWindow):
         w.setStyleSheet(f"QWidget#Footer {{ background: {C.DARK}; "
                         f"border-top: 1px solid {C.BORDER}; }}")
         grid = QGridLayout(w)
-        grid.setContentsMargins(16, 0, 16, 0)
+        grid.setContentsMargins(_GUTTER, 0, _GUTTER, 0)
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(2, 1)
 
@@ -8693,7 +10320,7 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "_row_low"):
             return
         W, H = self.width(), self.height()
-        compact = W < 1360
+        compact = W < 1360 or self._editor_wide()
         if compact != self._side_compact:
             self._set_side_compact(compact)
         # The voice card goes before it is squashed: the microphone is also
@@ -8884,8 +10511,23 @@ class MainWindow(QMainWindow):
         else:
             self._mode_stack.setCurrentWidget(page)
         self._sub_lbl.setText(label)
-        for b in (self._home_btn, self._dir_btn, self._graph_btn):
+        for b in (self._home_btn, self._dir_btn, self._graph_btn, self._lab_btn,
+                  self._editor_btn):
             b.setChecked(b is btn)
+        self._apply_page_width()
+
+    def _editor_wide(self) -> bool:
+        """The editor is on screen in PLEIN CADRE: the conversation column
+        gives it its room, and the navigation shows icons only."""
+        page = self._editor_page
+        return (page is not None and page.wide
+                and self._mode_stack.currentWidget() is page)
+
+    def _apply_page_width(self) -> None:
+        if not hasattr(self, "_right_panel"):
+            return
+        self._right_panel.setVisible(not self._editor_wide())
+        self._apply_responsive()
 
     def _go_home(self):
         self._set_page(None, "COMMAND CENTER", self._home_btn)
@@ -8932,6 +10574,63 @@ class MainWindow(QMainWindow):
             self._graph_page.message.connect(self._log.append_log)
             self._mode_stack.addWidget(self._graph_page)
         self._set_page(self._graph_page, "GRAPHE MÉMOIRE", self._graph_btn)
+
+    # ── Laboratoire ──────────────────────────────────────────────────────────
+
+    def _toggle_lab(self, checked: bool):
+        if checked:
+            self._open_lab()
+        else:
+            self._go_home()
+
+    def _open_lab(self, key: str = ""):
+        """The LABORATOIRE page; on the lab `key` when given (Jarvis's
+        `lab` tool, action open)."""
+        self._close_menu()
+        if self._lab_page is None:
+            try:
+                self._lab_page = LabPage()
+            except Exception as e:                      # noqa: BLE001 — logged, HUD stays
+                self._log.append_log(f"ERR: Laboratoire unavailable — {e}")
+                self._lab_btn.setChecked(False)
+                return
+            self._lab_page.back.connect(self._go_home)
+            self._lab_page.message.connect(self._log.append_log)
+            self._mode_stack.addWidget(self._lab_page)
+        self._set_page(self._lab_page, "LABORATOIRE", self._lab_btn)
+        if key:
+            self._lab_page.open_lab(key)
+
+    # ── Éditeur ──────────────────────────────────────────────────────────────
+
+    def _toggle_editor(self, checked: bool):
+        if checked:
+            self._open_editor()
+        else:
+            self._go_home()
+
+    def _open_editor(self, path: str = "", request: str = "", mode: str = ""):
+        """The ÉDITEUR page (ui_editor.py, loaded the first time); on `path`
+        when given, and with `request` handed to Claude in `mode` (ask, edit,
+        task) — what the `editor` voice tool sends."""
+        self._close_menu()
+        if self._editor_page is None:
+            try:
+                from ui_editor import EditorPage
+                self._editor_page = EditorPage()
+            except Exception as e:                      # noqa: BLE001 — logged, HUD stays
+                self._log.append_log(f"ERR: Éditeur unavailable — {e}")
+                self._editor_btn.setChecked(False)
+                return
+            self._editor_page.back.connect(self._go_home)
+            self._editor_page.message.connect(self._log.append_log)
+            self._editor_page.wide_changed.connect(lambda _on: self._apply_page_width())
+            self._mode_stack.addWidget(self._editor_page)
+        self._set_page(self._editor_page, "ÉDITEUR", self._editor_btn)
+        if path:
+            self._editor_page.open_path(path)
+        if request:
+            self._editor_page.claude_request(request, mode)
 
     def _build_command_bar(self) -> QWidget:
         """One field to talk to the assistant: attach a file, write, mute the
@@ -10474,6 +12173,14 @@ class JarvisUI:
     def show_image(self, path: str, title: str = "") -> None:
         """Thread-safe: show a picture file where the HUD core sits."""
         self._win._image_sig.emit(str(path), str(title or ""))
+
+    def open_lab(self, key: str = "") -> None:
+        """Thread-safe: the LABORATOIRE page, on the lab `key` (its folder)."""
+        self._win._open_lab_sig.emit(str(key or ""))
+
+    def open_editor(self, path: str = "", request: str = "", mode: str = "") -> None:
+        """Thread-safe: the ÉDITEUR page, on `path`, with `request` for Claude."""
+        self._win._open_editor_sig.emit(str(path or ""), str(request or ""), str(mode or ""))
 
     def close_display(self) -> None:
         """Thread-safe: close any chart, image, video or camera in the centre."""

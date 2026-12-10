@@ -36,6 +36,10 @@ memory/memory_graph.json.tmp
 config/usage.json
 # Tokens spent since the last /compact (core/usage.py)
 config/compact.json
+# ÉDITEUR: the folder and files you had open, the terminal's commands — and the
+# unsaved buffers kept when the app closes (your code, not yet in its file)
+config/editor.json
+config/editor_unsaved.json
 
 # ── Python build noise ────────────────────────────────────────────────────────
 __pycache__/

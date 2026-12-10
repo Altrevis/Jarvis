@@ -291,7 +291,7 @@ python setup.py        # creates .venv, installs deps for YOUR OS + the browser 
 A command centre: navy glass cards edged in cyan light round the assistant's core.
 
 * **The core** — the assistant, drawn as a holographic globe over a projector ring. The globe and its satellites turn faster while a task runs, the ring round it moves with the real voice, and the line under it says what it is doing (listening, speaking, working, muted). A task in progress shows underneath, with **STOP · ESC** while there is something to stop.
-* **The navigation column** — Command Center, **DIRECTION PROJET**, **ÉCOUTE LE COURS**, Memory, **GRAPHE MÉMOIRE**, AI Engine (Claude), Plugins, Audio Devices, Customise, Remote Control; under them the voice card (meter, microphone, **F4**) and **FOCUS MODE**, which puts the cards away and leaves the core and the conversation.
+* **The navigation column** — Command Center, **DIRECTION PROJET**, **ÉCOUTE LE COURS**, Memory, **GRAPHE MÉMOIRE**, **LABORATOIRE**, **ÉDITEUR**, AI Engine (Claude), Plugins, Audio Devices, Customise, Remote Control; under them the voice card (meter, microphone, **F4**) and **FOCUS MODE**, which puts the cards away and leaves the core and the conversation.
 * **The cards** — *AI Core overview* (engine, memory, voice, wake word, tasks, system), *Active agents* (the tools running now, then the specialists of `skill_spaces/` on standby), *Mission timeline* (the session's tasks and how they went), *Quick commands* (new project, briefing, `/compact`, remote control), *System monitor* (CPU, RAM, disk), *Memory insights* (one star per memory field, today's tokens) and *LLM status* (Gemini, Claude, gateway, images). Every figure is read from the machine or the configuration; nothing is invented.
 * **The conversation** — what you said and what it answered, with system lines kept small. One bar to write: **+** attaches a file (or drop it anywhere on the window), the microphone mutes and unmutes (**F4**), the arrow sends.
 * **The bars** — on top the status, the date and the time, full screen and the settings gear (wake word, push-to-talk, morning brief, auto-start, desktop shortcut, plugin settings); at the bottom the system, uptime and network, **TALK TO JARVIS** (the microphone) and **BRIEFING**, the start-up briefing on demand.
@@ -321,6 +321,60 @@ A conversation becomes a block when it ends (the end-of-session summary, at leas
 The links are not only drawn: `recall_memory` returns, with each fact and each past conversation it finds, what you linked to it. Ask about one subject and Jarvis gets the related memories too.
 
 The facts stay in `memory/long_term.json`; the conversations, the links and where each block sits are in `memory/memory_graph.json`, written at every change. **MEMORY → TOUT EFFACER** empties both.
+
+---
+
+## 🧪 Laboratoire — try code without touching your system
+
+**LABORATOIRE** in the navigation column holds environments of their own: install packages, write and run scripts, compare two solutions — and the computer itself is left as it was.
+
+**A lab in a few clicks** — **+ NOUVEAU LABO**, then a model (*Python · données*, *Python · web / API*, *Python · tests*, *Node.js · API*, *Script shell*) or your own choices:
+
+| Choice | Options |
+|---|---|
+| Language | Python (pip packages), Node.js (npm packages), Shell |
+| Isolation | **Conteneur Docker** — the code sees the lab's folder and nothing else; 1 GB of memory, 2 CPUs, 256 processes, no capabilities, run as you. **Bac à sable** (Linux, bubblewrap) — the system read-only, your home folder and `/run` (the Docker socket, the session bus) hidden; nothing to download. **Dossier isolé** — the packages only go in the lab (a venv, `node_modules`); the code runs as an ordinary program and could read your files. The safest level the computer offers is marked *recommandé*; one that cannot run here says why. |
+| Packages | typed (`pandas, numpy==2.1, lodash@4`) or picked among suggestions |
+| While scripts run | the internet cut or allowed (it is always open to install packages; a plain folder cannot cut it), and a time limit: 30 s, 1 min or 5 min |
+
+**The bench** of a lab: its packages (✕ removes one, **+ INSTALLER** adds), its files in an editor (**+ FICHIER**, **⧉ VARIANTE** copies the file open to try another version, Ctrl+S saves — and every run saves first), **▶ EXÉCUTER** with what the script prints as it comes, **■ ARRÊTER**, **⇄ COMPARER** — tick two versions or more, 1, 3 or 5 runs each: success, median time, min–max and whether they printed the same thing, in a table with one sentence of verdict — and the history (a click shows a run's output again). **RÉINSTALLER** rebuilds the environment, **SUPPRIMER** (two clicks) deletes the lab and its folder.
+
+**By voice** — the `lab` tool does the same: *« Crée un labo Python avec pandas »*, *« Écris un script qui… et lance-le »*, *« Compare les deux versions »*, *« Qu'est-ce qu'il y a dans mes labos ? »*. Creating, installing, running and comparing finish in the background, and the page shows them as they happen (a lab Jarvis creates is announced on the page). Deleting a lab by voice asks for **CONFIRM** on screen.
+
+In a container the time is measured inside it, so a container's second to start does not weigh on a comparison. The first Docker lab of a language downloads its official image once (`python:3.12-slim`, `node:22-slim`, `debian:stable-slim`); it stays on the computer (`docker image rm` removes it).
+
+Each lab is a folder of `Documents/JARVIS/labs/` — `lab.json` (what it is), its scripts, its environment, and `runs.jsonl` (every run, install and comparison, with the end of its output).
+
+---
+
+## ⌨️ Éditeur — a small code editor, with Claude beside it
+
+**ÉDITEUR** in the navigation column opens a folder the way a code editor does: the files on the left, the code in tabs, a terminal underneath and Claude on the right. **PLEIN CADRE** gives it the whole width.
+
+* **Files** — the folder as a tree (right-click: new file, new folder, rename, move to the trash, copy the path); **Ctrl+P** opens any file of the folder by typing part of its name, **Ctrl+Maj+F** searches every file (text or regular expression, case, whole word; a click on a result goes to the line). Pictures open as pictures.
+* **The code** — colours for Python, JavaScript/TypeScript, HTML, CSS, JSON, Markdown, shell, SQL, C/C++, Java, Go, Rust, PHP, YAML and more; line numbers, the current line, matching brackets, indent kept on **Enter**, **Tab**/**Maj+Tab** on a selection, **Ctrl+/** to comment, **Alt+↑ ↓** to move lines, **Ctrl+F** / **Ctrl+H** find and replace, **Ctrl+G** go to a line, **Alt+Z** wrap long lines, **Ctrl+molette** zoom. A file keeps its encoding and its line endings. A file changed on disk by something else is reloaded if you had not touched it; if you had, a banner asks which to keep.
+* **The terminal** — a command line in the open folder (`cd` works, ↑ ↓ bring back earlier commands). **F5** runs the file open (Python, Node, shell, …; an HTML or Markdown file opens in the browser). Python runs with the project's own `.venv` when there is one — never Jarvis's.
+* **Nothing lost** — the folder, the open files, the panels and their sizes come back on the next start; a file you had not saved when the app closed comes back too, still marked unsaved.
+
+**Claude, and only Claude.** This page never goes through Gemini, the free gateway or the *AI Engine* setting: what it asks, it asks Claude (Opus, Sonnet or Haiku, chosen on the panel). Three modes:
+
+| Mode | What Claude gets | What comes back |
+|---|---|---|
+| **DEMANDER** (**Ctrl+L**) | your question, the file open (with line numbers) and the selection | an answer; each code block can be copied or inserted at the cursor |
+| **MODIFIER** (**Ctrl+K** on a selection) | the request and the file | the change as *search / replace* blocks, shown as a diff — nothing is written until **✓ APPLIQUER** (and **Ctrl+Z** undoes it in one step) |
+| **TÂCHE** | the request, the folder, the file open | an agent that reads, writes and runs tests in the folder (20 min at most), its steps shown as they come, then the list of files it changed (a click opens one) |
+
+Every answer says what it cost (tokens in, out, from cache). By voice, the `editor` tool opens a file or a folder and hands a request to the panel — *« Ouvre main.py dans l'éditeur »*, *« Dans l'éditeur, ajoute la gestion d'erreur à cette fonction »*; Jarvis does not write the code itself.
+
+**What keeps it cheap:**
+
+* a file up to 48,000 characters (~12 k tokens) is sent whole; a longer one is sent as its outline (classes, functions, headings, with their lines) plus 120 lines either side of the selection or the cursor;
+* the selection is not sent a second time when the whole file already is; line numbers are sent only to answer questions (a modification is matched on the text);
+* a modification comes back as the lines that change, not the whole file; if one block does not match, it is retried once with what failed;
+* a task gets only the tools it needs (read, write, edit, search, run) — measured on 2026-12-09, **~3,900 tokens fewer on every turn of the agent** (11.8 k → 7.9 k);
+* a task can run `npm run …`, `npm test`, `pytest`, `git status/diff/log` without asking; in a folder without a `.venv`, installing Python packages is refused, so nothing lands in Jarvis's own environment.
+
+The voice prompt got lighter at the same time: the list of capabilities sent with every conversation now names the tools instead of repeating their descriptions, which the model already receives with the tools — **4,850 characters (~1,100 tokens) fewer per session.**
 
 ---
 
@@ -524,6 +578,7 @@ A specialist's shell access is an allowlist, and a space can only add **named pr
 Mark LV/
 ├── main.py                   # Core loop — Gemini Live session, audio I/O, viseme extraction, tool dispatch
 ├── ui.py                     # PyQt6 HUD — avatar canvas, waveform, log panel, settings drawer, camera feed
+├── ui_editor.py              # The ÉDITEUR page — tabs, colours, tree, terminal, Claude panel (loaded when opened)
 ├── setup.py                  # OS-aware installer (skips wrong-OS dependencies, checks your Python)
 ├── .gitignore                # Keeps your API key, TLS key and memories out of the repository
 ├── plugins/
@@ -552,6 +607,8 @@ Mark LV/
 │   ├── chiffrage.py          # Runs the chiffrage pack in a Scrum workspace (no voice tool)
 │   ├── direction.py          # Direction Projet: Scrum → DDD → chiffrage → code → deck in one job
 │   ├── agents.py             # The agent team, by voice: missions, delegation, status
+│   ├── lab.py                # LABORATOIRE: isolated labs (Docker, bubblewrap, folder) — run, compare
+│   ├── editor.py             # ÉDITEUR: files, search, terminal runs, and the Claude-only ask / edit / task
 │   └── desktop.py            # Desktop and taskbar control
 ├── skill_packs/
 │   ├── replica/              # Replica skills (MIT), copied into each project — not loaded globally
@@ -614,8 +671,11 @@ Everything stays on your machine. There is no MARK server, no telemetry and no a
 | Claude token (from `claude setup-token`) | `config/api_keys.json` | Same file, same care. Handed only to the `claude` process this app starts. |
 | What the assistant remembers about you | `memory/long_term.json` | **⚙ SETUP → 🧠 MEMORY → RESET ALL** erases it; the previous file is kept once as `memory/long_term.backup.json`. |
 | Saved conversations (summaries), the links you drew, where the blocks sit | `memory/memory_graph.json` | Delete one in **GRAPHE MÉMOIRE**, or all of them with RESET ALL; the previous file is kept once as `memory/memory_graph.backup.json`. |
+| Labs: their scripts, packages and run history | `Documents/JARVIS/labs/` | Outside the project folder. **SUPPRIMER** on a lab deletes its folder. |
+| ÉDITEUR: the folder and files open, recent folders, the terminal's last commands | `config/editor.json` | Rewritten as you work; delete it to start afresh. |
+| ÉDITEUR: code you had not saved when the app closed | `config/editor_unsaved.json` | Read and emptied at the next start, when the buffers come back. The code you send to Claude goes to Anthropic like any other Claude request. |
 
-All of them are listed in `.gitignore`, so a fork or a pull request cannot leak them by accident. **If you have already committed `config/api_keys.json` anywhere public, revoke that key** at [aistudio.google.com](https://aistudio.google.com/app/apikey) and generate a new one — removing the file in a later commit does not remove it from the history.
+Those inside the project folder are listed in `.gitignore`, so a fork or a pull request cannot leak them by accident. **If you have already committed `config/api_keys.json` anywhere public, revoke that key** at [aistudio.google.com](https://aistudio.google.com/app/apikey) and generate a new one — removing the file in a later commit does not remove it from the history.
 
 Your voice is streamed to Google's Gemini Live API while a session is open, and stops when you mute or close the app. The text of requests the assistant hands to Claude — and any screenshot or file it is asked to read — goes to Anthropic through Claude Code.
 

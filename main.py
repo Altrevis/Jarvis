@@ -191,7 +191,7 @@ _TASK_LABELS = {
     "close_display": "DISPLAY", "ask_claude": "CLAUDE",
     "manage_skills": "SKILLS", "create_document": "DOCUMENT",
     "create_motion_video": "MOTION DESIGN", "project": "PROJECT",
-    "scrum": "SCRUM", "agents": "AGENTS",
+    "scrum": "SCRUM", "agents": "AGENTS", "lab": "LABORATOIRE", "editor": "ÉDITEUR",
 }
 # Instant and invisible by design: flashing them on the bar would only say
 # "something happened" about nothing the user asked for.
@@ -201,7 +201,7 @@ _TASK_DETAIL_KEYS = ("query", "name", "title", "prompt", "app_name", "request",
                      "description", "items", "text")
 _TASK_ACTION_TOOLS = {"file_controller", "computer_settings", "browser_control",
                       "computer_control", "video_player", "code_helper",
-                      "manage_skills", "project", "scrum", "agents"}
+                      "manage_skills", "project", "scrum", "agents", "lab", "editor"}
 _FAIL_RE = re.compile(r"(?is)^\s*(tool '.*?' failed|could not|unknown tool|"
                       r"error|[^.\n]{0,40}\bfailed\b)")
 
@@ -221,26 +221,28 @@ def _task_label(name: str, args: dict) -> str:
 
 
 def _describe_tools(declarations) -> str:
-    """One line per capability, straight from the live tool declarations.
+    """The capabilities, straight from the live tool declarations.
 
     Derived rather than written down: the action and plugin registries are
     discovered at startup, so whatever the user has installed is what the model
     is told it can do. Adding a plugin extends this by itself, and removing one
     stops the model from claiming an ability it no longer has.
+
+    Names only. This used to repeat the first 150 characters of every tool's
+    description, which the model already reads in full in the tool list: 4 850
+    characters (~1 100 tokens) sent twice, on every turn of the voice
+    conversation, for nothing it did not have (measured 2026-12-09, 31 tools).
     """
-    lines = []
+    names = []
     for d in declarations or ():
         try:
             name = d.get("name") if isinstance(d, dict) else getattr(d, "name", None)
-            desc = (d.get("description") if isinstance(d, dict)
-                    else getattr(d, "description", "")) or ""
         except Exception:
             continue
-        if not name:
-            continue
-        desc = " ".join(str(desc).split())
-        lines.append(f"- {name}: {desc[:150]}" if desc else f"- {name}")
-    return "\n".join(lines)
+        if name:
+            names.append(str(name))
+    return ("Your tools (what each one does is in its description, in your tool list): "
+            + ", ".join(names) + ".")
 
 
 def _describe_limits(has_vision: bool, has_mic: bool) -> str:

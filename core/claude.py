@@ -275,7 +275,9 @@ def binary(refresh: bool = False) -> str | None:
         return _bin_cached
 
 
-def _env() -> dict:
+def _env(extra: dict | None = None) -> dict:
+    """The environment of a run. `extra` overrides variables (None removes
+    one): the editor gives its agents the PATH of the project they work on."""
     env = {k: v for k, v in os.environ.items() if k not in _SESSION_VARS}
     # An agent's `python3` should be this app's Python, with python-pptx, PIL and
     # the rest of requirements.txt, not a bare system one: MARK LV is usually
@@ -285,6 +287,11 @@ def _env() -> dict:
         path = env.get("PATH", "")
         if here not in path.split(os.pathsep):
             env["PATH"] = here + (os.pathsep + path if path else "")
+    for k, v in (extra or {}).items():
+        if v is None:
+            env.pop(k, None)
+        else:
+            env[k] = v
     # The subscription is the point. An API key in the environment would win
     # over it in -p mode and quietly start billing per token instead.
     env.pop("ANTHROPIC_API_KEY", None)
@@ -411,7 +418,7 @@ def run(prompt: str, *, model: str, system: str = "", append_system: str = "",
         setting_sources: str = "", skills: bool = False,
         timeout: float = 60.0, on_event: Callable[[dict], None] | None = None,
         usage_tag: str = "claude",
-        cancel: threading.Event | None = None) -> Result:
+        cancel: threading.Event | None = None, env: dict | None = None) -> Result:
     """One `claude -p` run, start to finish. Raises ClaudeError on any failure.
 
     `system` replaces Claude Code's own system prompt (one-shot calls);
@@ -419,7 +426,8 @@ def run(prompt: str, *, model: str, system: str = "", append_system: str = "",
     `on_event` sees every stream-json event, for progress reporting.
     `usage_tag` is the engine name its tokens are counted under (core/usage).
     `cancel`, when set, kills the run (and what it started) within a second
-    and raises ClaudeCancelled. `disallowed` rules win over `allowed` ones."""
+    and raises ClaudeCancelled. `disallowed` rules win over `allowed` ones.
+    `env` overrides variables of the run's environment (None removes one)."""
     exe = binary()
     if not exe:
         raise ClaudeError("Claude Code is not installed (no `claude` command found)")
@@ -472,7 +480,7 @@ def run(prompt: str, *, model: str, system: str = "", append_system: str = "",
 
     t0 = time.monotonic()
     try:
-        proc = subprocess.Popen(args, cwd=str(cwd or workspace()), env=_env(),
+        proc = subprocess.Popen(args, cwd=str(cwd or workspace()), env=_env(env),
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, encoding="utf-8",
                                 errors="replace", **popen_kw)
@@ -565,15 +573,19 @@ def run(prompt: str, *, model: str, system: str = "", append_system: str = "",
 
 def ask_full(prompt: str, tier: str = FAST, system: str = "",
              images: list[tuple[bytes, str]] | None = None,
-             web: bool = False, timeout: float = 60.0, model: str = "") -> Result:
+             web: bool = False, timeout: float = 60.0, model: str = "",
+             cancel: threading.Event | None = None) -> Result:
     """`ask`, returning the whole Result (tokens, duration) rather than the
-    text alone. `model` overrides the tier's model."""
+    text alone. `model` overrides the tier's model; `cancel`, when set,
+    stops the call (ClaudeCancelled)."""
     if not _ONE_SHOT_SLOTS.acquire(timeout=_SLOT_WAIT):
         raise ClaudeError("every Claude slot is busy")
     try:
         tools = ("WebSearch", "WebFetch") if web else ()
         res = run(prompt, model=model or model_for(tier), system=system, images=images,
-                  tools=tools, allowed=tools, timeout=timeout)
+                  tools=tools, allowed=tools, timeout=timeout, cancel=cancel)
+    except ClaudeCancelled:
+        raise
     except ClaudeError as e:
         _note_failure(str(e))
         raise
@@ -605,7 +617,8 @@ def agent(task: str, *, append_system: str = "", model: str = "",
           on_event: Callable[[dict], None] | None = None,
           cwd: Path | None = None, extra_bash: tuple[str, ...] = (),
           cancel: threading.Event | None = None,
-          slot_wait: float = _SLOT_WAIT, deny_bash: tuple[str, ...] = ()) -> Result:
+          slot_wait: float = _SLOT_WAIT, deny_bash: tuple[str, ...] = (),
+          tools: tuple[str, ...] = AGENT_TOOLS, env: dict | None = None) -> Result:
     """Claude Code doing a multi-step job in workspace/ — or in `cwd`, with the
     skills found in its .claude/skills — plus `extra_bash` patterns on top of
     AGENT_BASH. Blocks until it is done; call it from a worker thread.
@@ -613,14 +626,17 @@ def agent(task: str, *, append_system: str = "", model: str = "",
     `slot_wait` is how long to queue for a free agent slot before giving up
     (a few seconds by default: a voice request should hear "busy", not wait);
     `cancel` stops the run, or the wait for a slot, as soon as it is set;
-    `deny_bash` patterns are refused even when an allowed pattern matches."""
+    `deny_bash` patterns are refused even when an allowed pattern matches.
+    `tools` narrows AGENT_TOOLS: every tool's definition is sent on every
+    turn, so a job that needs fewer runs cheaper (actions/editor.py).
+    `env` overrides variables of its environment, as for run()."""
     if not _acquire(_AGENT_SLOTS, slot_wait, cancel):
         if cancel is not None and cancel.is_set():
             raise ClaudeCancelled("cancelled while waiting for a free slot")
         raise ClaudeError(f"{AGENT_SLOTS} Claude tasks are already running — "
                           f"wait for one to finish")
     try:
-        tools = tuple(t for t in AGENT_TOOLS if allow_bash or t != "Bash")
+        tools = tuple(t for t in tools if allow_bash or t != "Bash")
         allowed = tuple(t for t in tools if t != "Bash")
         if allow_bash:
             allowed += tuple(f"Bash({p})" for p in AGENT_BASH + tuple(extra_bash))
@@ -631,7 +647,7 @@ def agent(task: str, *, append_system: str = "", model: str = "",
                    tools=tools, allowed=allowed, disallowed=disallowed,
                    add_dirs=add_dirs, cwd=cwd,
                    setting_sources="project", skills=True, timeout=timeout,
-                   on_event=on_event, usage_tag="claude-agent", cancel=cancel)
+                   on_event=on_event, usage_tag="claude-agent", cancel=cancel, env=env)
     except ClaudeError as e:
         _note_failure(str(e))
         raise
