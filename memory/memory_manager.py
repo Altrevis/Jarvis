@@ -644,26 +644,41 @@ def set_fact(category: str, key: str, value: str,
 _SESSION_MAX = 3   # safety cap — in practice 0-1 entries after pop
 
 
-def save_session_summary(summary: str, language: str = "", title: str = "") -> None:
-    """Append a 1-2 sentence session summary to long_term.json['sessions'],
-    which the next briefing consumes, and keep the conversation for good as a
-    block of the memory graph (memory/memory_graph.py)."""
+def save_session_summary(summary: str, language: str = "", title: str = "",
+                         log: list[dict] | None = None, block_id: str = "") -> dict | None:
+    """Keep a conversation for good as a block of the memory graph
+    (memory/memory_graph.py) with its turns, and append its 1-2 sentence
+    summary to long_term.json['sessions'], which the next briefing consumes.
+
+    `block_id`: the conversation already has a block (it was saved before
+    and carried on): that one is brought up to date, and its summary
+    replaces its earlier one in 'sessions'. Returns the block, None when it
+    could not be written."""
     summary = (summary or "").strip()
     if not summary:
-        return
+        return None
+    block = None
     try:
         from memory import memory_graph
-        memory_graph.add_conversation(summary[:600], title, language)
+        block = (memory_graph.update_conversation(block_id, summary[:600], log, language)
+                 if block_id else None)
+        if block is None:                    # new, or its block was deleted meanwhile
+            block = memory_graph.add_conversation(summary[:600], title, language, log)
     except Exception as e:
         print(f"[Memory] ⚠️ Could not add the conversation to the graph: {e}")
+    saved = block["id"] if block else ""
     memory   = load_memory()
     sessions = memory.get("sessions", [])
     if not isinstance(sessions, list):
         sessions = []
+    if saved:
+        sessions = [s for s in sessions if not (isinstance(s, dict) and s.get("id") == saved)]
     entry: dict = {
         "date":    datetime.now().strftime("%Y-%m-%d"),
         "summary": summary[:280],
     }
+    if saved:
+        entry["id"] = saved
     if language:
         entry["language"] = language
     sessions.append(entry)
@@ -675,6 +690,7 @@ def save_session_summary(summary: str, language: str = "", title: str = "") -> N
             encoding="utf-8",
         )
     print(f"[Memory] 📝 Session saved ({entry['date']}): {summary[:60]}…")
+    return block
 
 
 def pop_last_session() -> dict | None:

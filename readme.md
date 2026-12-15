@@ -39,7 +39,7 @@ It's not just an assistant — it's an extension of your digital life.
 | 🚀 Faster Live Engine | Runs on **Gemini 3.1 Flash Live** — roughly 2× faster time-to-first-word than the previous model |
 | 🧩 Self-Describing Skills | Every bundled skill declares its own `TOOL` dict + handler and is auto-discovered at launch — adding one is a single file |
 | 🧠 Recallable Memory | No size limit and nothing silently forgotten — the prompt carries what fits, the rest is looked up on demand from a local search |
-| 👁️ Memory Panel | See every fact JARVIS has stored about you, when it learned it, and delete any of it in one click |
+| 🕸️ Graphe mémoire | Every fact JARVIS stored and every conversation as blocks you link by hand — click a conversation to carry it on, **＋ NOUVELLE** to save this one and start another |
 | ↩️ Undo | Take back what the assistant did — files it moved, renamed, created or wrote, and settings it changed |
 | ⚠️ Real Confirmation | Shutdown, restart and WiFi wait for a button **you** press — the model cannot confirm its own irreversible actions |
 | 🎧 Audio Device Picker | Choose the microphone and speakers by name, filtered to the short list your OS shows — and measured, so every entry actually works |
@@ -315,25 +315,27 @@ The app **only runs while JARVIS runs on the PC**: nothing of the app is kept on
 
 ## 🕸️ Graphe mémoire — what Jarvis remembers, linked by hand
 
-**GRAPHE MÉMOIRE** in the navigation column (or **Graph ›** on the *Memory insights* card) shows everything Jarvis remembers as blocks:
+**GRAPHE MÉMOIRE** in the navigation column (or **Graph ›** on the *Memory insights* card, or the *Graphe mémoire* tile) shows everything Jarvis remembers as blocks — it replaces the old MEMORY panel:
 
-* **every fact of the MEMORY panel** (purple strip: the date, the field, the fact's name and what it says), read straight from `long_term.json`;
+* **every fact Jarvis saved** (purple strip: the date, the field, the fact's name and what it says), read straight from `long_term.json`;
 * **every saved conversation** (accent strip: the date and time, a short title, the summary).
 
-It is live: the page checks both files every second, so a fact Jarvis saves in the middle of a conversation, or a conversation that ends, appears by itself with a message (« Nouveau souvenir : … »); a fact removed in the MEMORY panel disappears the same way. You link the blocks yourself:
+It is live: the page checks both files every second, so a fact Jarvis saves in the middle of a conversation, or a conversation that is saved, appears by itself with a message (« Nouveau souvenir : … »). You link the blocks yourself:
 
 * **Link** — every block has a point ● in the middle of each side. Drag from one onto another block and the two are linked; a message says who is now linked to whom. A block takes any number of links, and several blocks can be linked to the same one (the message then lists everything that block is linked to). The same pair is never linked twice.
 * **Unlink** — hover or click a link, then the ✕ in its middle (or **Suppr**); or ✕ beside a name in the panel.
 * **The panel** — click a block: its title (edit it, **Enter**), its summary, **RELIÉ À** with every block it is linked to (a click goes there), and **SUPPRIMER CE SOUVENIR** (two clicks). Hovering a block that has links lights it up with them and fades the rest.
 * **Move around** — drag a block to place it, drag the background to move, the wheel to zoom; **TOUT VOIR** fits everything, **RÉORGANISER** brings linked blocks together.
 
-Renaming a fact renames it in the MEMORY panel too (its links follow), and deleting a fact here is the same as ✕ there.
+Renaming a fact renames its key in `long_term.json` too (its links follow); deleting a fact here makes Jarvis forget it.
 
-A conversation becomes a block when it ends (the end-of-session summary, at least one exchange), with a title the same summary call writes — no extra model call. Before this page, a session summary lived only until the next briefing consumed it; the graph keeps it. The summaries already in `long_term.json` are copied in the first time.
+**Conversations.** One conversation is one block, with a title, a summary and every turn (spoken or typed). It is saved when you press **＋ NOUVELLE** in the *Conversation* card (the card empties and a fresh session starts), when you reopen another one, when a session ends, and when you close the window — as soon as you have said something. **Click a conversation block** and it becomes the conversation going on: the *Conversation* card shows what was said in it, Jarvis gets its summary and latest turns and carries on from there, and the block reads **EN COURS**; what you say next is saved into that same block (its title stays yours). A conversation saved before the turns were kept shows its summary only. Dragging a block moves it without reopening it.
+
+Before this page, a session summary lived only until the next briefing consumed it; the graph keeps it. The summaries already in `long_term.json` are copied in the first time.
 
 The links are not only drawn: `recall_memory` returns, with each fact and each past conversation it finds, what you linked to it. Ask about one subject and Jarvis gets the related memories too.
 
-The facts stay in `memory/long_term.json`; the conversations, the links and where each block sits are in `memory/memory_graph.json`, written at every change. **MEMORY → TOUT EFFACER** empties both.
+The facts stay in `memory/long_term.json`; the conversations, the links and where each block sits are in `memory/memory_graph.json`, written at every change; what was said in each conversation is in `memory/conversations/<id>.json`, deleted with its block.
 
 ---
 
@@ -683,8 +685,9 @@ Everything stays on your machine. There is no MARK server, no telemetry and no a
 | Phone app: local certificate authority + server certificate | `config/certs/` | Generated locally. The authority's private key never leaves the machine; its certificate (no secret in it) is what the phone installs. Name-constrained to private network addresses. |
 | Phone app: paired phones | `config/remote_devices.json` | Hashes of the phones' tokens. **FORGET PHONES** in Remote Control empties it; a phone unused for 30 days is dropped. |
 | Claude token (from `claude setup-token`) | `config/api_keys.json` | Same file, same care. Handed only to the `claude` process this app starts. |
-| What the assistant remembers about you | `memory/long_term.json` | **⚙ SETUP → 🧠 MEMORY → RESET ALL** erases it; the previous file is kept once as `memory/long_term.backup.json`. |
-| Saved conversations (summaries), the links you drew, where the blocks sit | `memory/memory_graph.json` | Delete one in **GRAPHE MÉMOIRE**, or all of them with RESET ALL; the previous file is kept once as `memory/memory_graph.backup.json`. |
+| What the assistant remembers about you | `memory/long_term.json` | Delete a fact in **GRAPHE MÉMOIRE** (its block → SUPPRIMER CE SOUVENIR). |
+| Saved conversations (summaries), the links you drew, where the blocks sit | `memory/memory_graph.json` | Delete one in **GRAPHE MÉMOIRE**; the previous file is kept once as `memory/memory_graph.backup.json`. |
+| What was said in each saved conversation | `memory/conversations/` | One file per conversation, deleted with its block in **GRAPHE MÉMOIRE**. |
 | Labs: their scripts, packages and run history | `Documents/JARVIS/labs/` | Outside the project folder. **SUPPRIMER** on a lab deletes its folder. |
 | ÉDITEUR: the folder and files open, recent folders, the terminal's last commands | `config/editor.json` | Rewritten as you work; delete it to start afresh. |
 | ÉDITEUR: code you had not saved when the app closed | `config/editor_unsaved.json` | Read and emptied at the next start, when the buffers come back. The code you send to Claude goes to Anthropic like any other Claude request. |

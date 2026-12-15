@@ -3,14 +3,15 @@ user draws between them by hand.
 
 Two kinds of block:
 
-  * a FACT — each entry of the MEMORY panel (long_term.json: a field, a key,
-    a value). It is read from long_term.json every time, never copied: the
-    MEMORY panel and save_memory stay its only writers, and a fact saved in
-    the middle of a conversation is on the graph a second later.
-  * a CONVERSATION — each conversation saved by main.py's end-of-session
-    summary. long_term.json keeps at most three of those, and the start-up
-    briefing consumes them (pop_last_session); this file is their archive,
-    kept until the user deletes one (or resets the memory).
+  * a FACT — each fact Jarvis saved (save_memory; long_term.json: a field,
+    a key, a value). It is read from long_term.json every time, never
+    copied, and a fact saved in the middle of a conversation is on the graph
+    a second later.
+  * a CONVERSATION — each conversation main.py saved: a title, a summary,
+    and its turns. long_term.json keeps at most three summaries, and the
+    start-up briefing consumes them (pop_last_session); this file is their
+    archive, kept until the user deletes one. A conversation reopened from
+    the graph and carried on keeps its block (update_conversation).
 
     memory/memory_graph.json
     {
@@ -18,6 +19,10 @@ Two kinds of block:
       "places": {"fact:<field>/<key>": [x, y]},
       "links":  [{"a": id, "b": id, "date"}]
     }
+
+    memory/conversations/<id>.json — the turns of one conversation, apart
+    so the graph file stays small (it is rewritten on every drag):
+    [{"who": "you" | "ai", "at": "HH:MM", "text"}]
 
 "blocks" are the conversations; a fact's id is "fact:<field>/<key>" and its
 place in the page is kept under "places". A link has no direction: "a" is
@@ -46,6 +51,7 @@ from memory import memory_manager as _mm
 GRAPH_PATH  = _mm.BASE_DIR / "memory" / "memory_graph.json"
 BACKUP_PATH = GRAPH_PATH.with_name("memory_graph.backup.json")
 TITLE_MAX   = 60
+LOG_MAX     = 400                # turns kept with a conversation, the latest
 FACT        = "fact:"            # the start of a fact's id
 _lock       = Lock()
 
@@ -118,13 +124,13 @@ def _mtime(path) -> float:
 
 
 def stamp() -> tuple[float, float]:
-    """When the graph or the MEMORY panel's file last changed: the page reads
+    """When the graph or the facts' file last changed: the page reads
     everything again when this moves, so a fact or a conversation saved while
     it is open shows up by itself."""
     return _mtime(GRAPH_PATH), _mtime(_mm.MEMORY_PATH)
 
 
-# ── Facts, read from the MEMORY panel ────────────────────────────────────────
+# ── Facts, read from long_term.json ──────────────────────────────────────────
 
 def fact_id(category: str, key: str) -> str:
     return f"{FACT}{category}/{key}"
@@ -141,7 +147,7 @@ def _fact_title(key: str) -> str:
 
 
 def _facts(places: dict) -> list[dict]:
-    """Every fact of the MEMORY panel as a block."""
+    """Every fact Jarvis saved, as a block."""
     out = []
     for row in _mm.all_entries_for_ui():
         bid = fact_id(row["category"], row["key"])
@@ -189,16 +195,86 @@ def _new_block(summary: str, title: str = "", language: str = "", date: str = ""
     }
 
 
-def add_conversation(summary: str, title: str = "", language: str = "") -> dict | None:
-    """A conversation that was just saved becomes a new block. Any thread."""
+def _log_path(block_id: str):
+    """Where the turns of one conversation are kept. Read from GRAPH_PATH
+    each time, so a test that moves the graph moves these too."""
+    return GRAPH_PATH.with_name("conversations") / f"{block_id}.json"
+
+
+def _clean_log(log) -> list[dict]:
+    out = []
+    for e in log or []:
+        if isinstance(e, dict) and e.get("who") in ("you", "ai") and str(e.get("text", "")).strip():
+            out.append({"who": e["who"], "at": str(e.get("at", ""))[:5], "text": str(e["text"])})
+    return out[-LOG_MAX:]
+
+
+def _write_log(block_id: str, log) -> None:
+    path = _log_path(block_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(_clean_log(log), indent=1, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def read_log(block_id: str) -> list[dict]:
+    """The turns of a conversation; [] for one saved before they were kept."""
+    try:
+        return _clean_log(json.loads(_log_path(block_id).read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return []
+
+
+def conversation(block_id: str) -> dict | None:
+    """One conversation's block with its turns under "log", or None when
+    there is no such conversation (deleted, or a fact's id)."""
+    with _lock:
+        block = next((dict(b) for b in _read()["blocks"] if b["id"] == block_id), None)
+    if block is not None:
+        block["log"] = read_log(block_id)
+    return block
+
+
+def add_conversation(summary: str, title: str = "", language: str = "",
+                     log: list[dict] | None = None) -> dict | None:
+    """A conversation that was just saved becomes a new block, its turns
+    kept beside it. Any thread."""
     if not str(summary or "").strip():
         return None
     block = _new_block(summary, title, language)
+    if log:
+        _write_log(block["id"], log)
     with _lock:
         graph = _read()
         graph["blocks"].append(block)
         _write(graph)
     print(f"[MemoryGraph] ➕ {block['title']}")
+    return block
+
+
+def update_conversation(block_id: str, summary: str, log: list[dict] | None = None,
+                        language: str = "") -> dict | None:
+    """A conversation reopened from the graph and carried on: the same
+    block, with the summary and the turns of now and today's date. Its
+    title (the user may have changed it), its place and its links stay.
+    None when the block is gone — deleted while it was going on."""
+    summary = " ".join(str(summary or "").split())
+    now = datetime.now()
+    with _lock:
+        graph = _read()
+        block = next((b for b in graph["blocks"] if b["id"] == block_id), None)
+        if block is None:
+            return None
+        if summary:
+            block["summary"] = summary
+        if language:
+            block["language"] = language
+        block["date"], block["time"] = now.strftime("%Y-%m-%d"), now.strftime("%H:%M")
+        _write(graph)
+        block = dict(block)
+    if log is not None:
+        _write_log(block_id, log)
+    print(f"[MemoryGraph] ✏️ {block['title']}")
     return block
 
 
@@ -268,9 +344,9 @@ def place(positions: dict[str, tuple[float, float]]) -> None:
 
 
 def delete(block_id: str) -> int:
-    """Forget one block, and its links. A fact goes from the MEMORY panel as
-    ✕ there would do it. Returns how many links went with it. The graph file
-    before is kept as memory_graph.backup.json."""
+    """Forget one block, and its links. A fact goes from long_term.json; a
+    conversation's turns go with it. Returns how many links went with it.
+    The graph file before is kept as memory_graph.backup.json."""
     if block_id.startswith(FACT):
         category, key = _split_fact(block_id)
         _mm.forget(key, category)
@@ -286,7 +362,9 @@ def delete(block_id: str) -> int:
         graph["places"].pop(block_id, None)
         graph["links"] = [l for l in graph["links"] if block_id not in (l["a"], l["b"])]
         _write(graph)
-        return before - len(graph["links"])
+    if not block_id.startswith(FACT):
+        _log_path(block_id).unlink(missing_ok=True)
+    return before - len(graph["links"])
 
 
 def reset() -> int:

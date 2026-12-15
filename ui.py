@@ -2083,6 +2083,18 @@ class LogWidget(QTextEdit):
     def append_log(self, text: str):
         self._sig.emit(text)
 
+    def show_turns(self, turns: list[dict], note: str = "") -> None:
+        """Another conversation: the log is emptied, then `note` (a "SYS: …"
+        line) and its turns — {"who": "you" | "ai", "at": "HH:MM", "text"} —
+        at the time each was said. UI thread."""
+        self.clear()
+        self._empty = True
+        if note:
+            self._render(note)
+        for t in turns:
+            who = "You" if t.get("who") == "you" else self._ai_name_lc.upper()
+            self._render(f"{who}: {t.get('text', '')}", t.get("at", ""))
+
     def _parse(self, text: str) -> tuple[str, str]:
         """(who, message) — who is you, ai, file, err or sys."""
         low = text.lower()
@@ -2097,7 +2109,8 @@ class LogWidget(QTextEdit):
             return "err", rest if low.startswith(("err:", "sys:")) else text
         return "sys", rest if low.startswith("sys:") else text
 
-    def _render(self, text: str) -> None:
+    def _render(self, text: str, at: str = "") -> None:
+        """One line; `at` is when it was said (HH:MM), now when empty."""
         who, message = self._parse(text)
         speaker = who in ("you", "ai")
         cur = self.textCursor()
@@ -2119,7 +2132,7 @@ class LogWidget(QTextEdit):
             when = QTextCharFormat()
             when.setFont(_font(7))
             when.setForeground(QBrush(qcol(C.TEXT_DIM)))
-            cur.insertText("   " + time.strftime("%H:%M"), when)
+            cur.insertText("   " + (at or time.strftime("%H:%M")), when)
             cur.insertText(" ", label)        # a line break inside the paragraph
             body = QTextCharFormat()
             body.setFont(_font(10))
@@ -3233,543 +3246,6 @@ class AudioDeviceOverlay(_HudOverlay):
         # should not cost a reconnect.
         if changed:
             self.picked.emit()
-
-
-class MemoryOverlay(_HudOverlay):
-    """Everything JARVIS has stored about you, field by field.
-
-    Memory used to be a 2200-character store that deleted its oldest entries
-    when full and mentioned it only on stdout. The cap is gone; this panel is
-    the other half of that change — a memory you cannot inspect is a memory you
-    cannot trust, and 'delete' has to be something the person can do.
-
-    2026-11-26: RESET ALL was the only bulk action, so the panel now opens on
-    the fields. One can be picked (the list shows only its facts), made,
-    emptied or removed, and a fact added or corrected by hand in any of them.
-    Any field can be deleted — the ✕ on its chip — built-in ones included.
-    Everything is a rebuild of the panel; what was typed in the form survives
-    it in self._draft."""
-
-    reset_done   = pyqtSignal(int)              # facts erased by RESET ALL
-    field_erased = pyqtSignal(str, int, bool)   # (field label, facts erased, field deleted)
-    _OW = 600
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(f"""
-            MemoryOverlay {{
-                background: {C.OVERLAY};
-                border: 1px solid {C.BORDER_B};
-                border-radius: 6px;
-            }}
-        """)
-        self.setFixedWidth(self._OW)
-        self._field = ""          # the field shown; "" = every field
-        # A bulk erase takes two clicks: the first only turns the button into a
-        # question. "empty" empties the field shown, "delete" removes it,
-        # "reset" erases everything.
-        self._confirm = ""
-        self._new_field = False   # the « new field » row is open
-        self._edit = None         # (field, key) of the fact being corrected
-        self._draft = {"key": "", "value": "", "cat": "", "field": ""}
-        self._error = ""
-        self._inputs: dict = {}   # the form's widgets, read back before a rebuild
-
-        self._lay = QVBoxLayout(self)
-        self._lay.setContentsMargins(20, 16, 20, 16)
-        self._lay.setSpacing(5)
-        self._rebuild()
-
-    @staticmethod
-    def _label(key: str) -> str:
-        from memory.memory_manager import field_label
-        return field_label(key)
-
-    # ── Small builders ──
-    @staticmethod
-    def _css(kind: str) -> str:
-        base = "border-radius: 3px; padding: 0 8px;"
-        return {
-            "dim": f"QPushButton {{ background: transparent; color: {C.TEXT_MED}; "
-                   f"border: 1px solid {C.BORDER}; {base} }}"
-                   f"QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}",
-            "pri": f"QPushButton {{ background: transparent; color: {C.PRI}; "
-                   f"border: 1px solid {C.PRI_DIM}; {base} }}"
-                   f"QPushButton:hover {{ background: {C.PRI_GHO}; border-color: {C.PRI}; }}",
-            "red": f"QPushButton {{ background: transparent; color: {C.TEXT_DIM}; "
-                   f"border: 1px solid {C.BORDER}; {base} }}"
-                   f"QPushButton:hover {{ color: {C.RED}; border-color: {C.RED}; }}",
-            "danger": f"QPushButton {{ background: transparent; color: {C.RED}; "
-                      f"border: 1px solid {C.RED}; {base} }}"
-                      f"QPushButton:hover {{ background: {C.BAD_BG}; }}",
-            "chip": f"QPushButton {{ background: transparent; color: {C.TEXT_MED}; "
-                    f"border: 1px solid {C.BORDER}; {base} }}"
-                    f"QPushButton:hover {{ color: {C.PRI}; border-color: {C.BORDER_B}; }}"
-                    f"QPushButton:checked {{ background: {C.PRI_GHO}; color: {C.PRI}; "
-                    f"border-color: {C.PRI}; }}",
-        }[kind]
-
-    def _btn(self, text: str, kind: str = "dim", h: int = 26, bold: bool = False,
-             tip: str = "") -> QPushButton:
-        b = QPushButton(text.replace("&", "&&"))       # a lone & is a Qt mnemonic
-        b.setFixedHeight(h)
-        b.setFont(_font(8, QFont.Weight.Bold if bold else QFont.Weight.Normal))
-        b.setCursor(Qt.CursorShape.PointingHandCursor)
-        b.setStyleSheet(self._css(kind))
-        if tip:
-            b.setToolTip(tip)
-        return b
-
-    def _mini(self, text: str, tip: str, hover: str) -> QPushButton:
-        b = QPushButton(text)
-        b.setFixedSize(20, 20)
-        b.setFont(_font(8, QFont.Weight.Bold))
-        b.setCursor(Qt.CursorShape.PointingHandCursor)
-        b.setToolTip(tip)
-        b.setStyleSheet(f"""
-            QPushButton {{ background: transparent; color: {C.TEXT_DIM};
-                border: 1px solid {C.BORDER}; border-radius: 3px; }}
-            QPushButton:hover {{ color: {hover}; border-color: {hover}; }}
-        """)
-        return b
-
-    @staticmethod
-    def _lbl(text: str, size: int = 8, color: str = "", bold: bool = False) -> QLabel:
-        w = QLabel(text)
-        w.setWordWrap(True)
-        w.setFont(_font(size, QFont.Weight.Bold if bold else QFont.Weight.Normal))
-        w.setStyleSheet(f"color: {color or C.TEXT_MED}; background: transparent;")
-        return w
-
-    @staticmethod
-    def _line(text: str, placeholder: str) -> QLineEdit:
-        w = QLineEdit(text)
-        w.setPlaceholderText(placeholder)
-        w.setFont(_font(9))
-        w.setFixedHeight(28)
-        w.setStyleSheet(
-            f"QLineEdit {{ background: {C.INPUT}; color: {C.TEXT}; border: 1px solid {C.BORDER}; "
-            f"border-radius: 3px; padding: 3px 6px; }}"
-            f"QLineEdit:focus {{ border-color: {C.PRI}; }}")
-        return w
-
-    def _row(self, *widgets, stretch_first: bool = False) -> None:
-        """Widgets side by side, in a holder widget (so _clear_layout frees them)."""
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(6)
-        for i, w in enumerate(widgets):
-            row.addWidget(w, 1 if (stretch_first and i == 0) else 0)
-        holder = QWidget()
-        holder.setLayout(row)
-        self._lay.addWidget(holder)
-
-    def _clear_layout(self):
-        """Take every item out of the layout and detach it from the widget tree
-        in this call.
-
-        deleteLater() on its own is not enough: it queues destruction for the
-        next event-loop pass, and until then the old rows are still children of
-        this widget and still paint — which is what drew half of the previous
-        panel over the new one. setParent(None) removes them from the tree now;
-        deleteLater() then frees them safely."""
-        while self._lay.count():
-            item = self._lay.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                # hide() stops it painting in this frame; deleteLater() frees it
-                # safely afterwards. setParent(None) would also stop the paint,
-                # but it turns the widget into a top-level window for the moment
-                # between the two calls, which is not something to leave lying
-                # around inside a click handler.
-                w.hide()
-                w.deleteLater()
-                continue
-            sub = item.layout()
-            if sub is not None:
-                while sub.count():
-                    si = sub.takeAt(0)
-                    sw = si.widget()
-                    if sw is not None:
-                        sw.hide()
-                        sw.deleteLater()
-                sub.deleteLater()
-
-    def _settle(self, before):
-        """Size the panel to its content, re-centre it, and repaint what the old
-        size covered.
-
-        The re-size has to happen here rather than at the end of _rebuild
-        because Qt has not polished the freshly-created children at that point,
-        so the size hint it would read is the empty-layout one. Measured: a
-        first adjustSize() returned 32 px for a panel whose content needed 155,
-        and a second call — after the same widgets had been through the event
-        loop — returned 155. So this runs twice: once now, once on the next
-        turn, from _rebuild.
-
-        The re-centre and the repaint are needed because the overlay is placed
-        by hand and is in no layout: shrinking it leaves it off-centre and
-        leaves its former pixels on screen, since nothing tells the parent that
-        region changed. The repaint has to cover the union of the old and new
-        rectangles."""
-        self._lay.invalidate()
-        self._lay.activate()
-        self.updateGeometry()
-        self.adjustSize()
-
-        p = self.parentWidget()
-        if p is None:
-            self.update()
-            return
-        self.move(max(0, (p.width()  - self.width())  // 2),
-                  max(0, (p.height() - self.height()) // 2))
-        p.update(before.united(self.geometry()))
-        self.update()
-
-    def _rebuild(self):
-        before = self.geometry()
-        self._clear_layout()
-        self._inputs = {}
-
-        from memory.memory_manager import all_entries_for_ui, list_fields
-
-        fields = list_fields()
-        if self._field and self._field not in {f["key"] for f in fields}:
-            self._field = ""
-        rows = all_entries_for_ui()
-        shown = [r for r in rows if not self._field or r["category"] == self._field]
-
-        self._lay.addWidget(self._lbl("MÉMOIRE DE JARVIS", 12, C.PRI, bold=True))
-        sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
-        self._lay.addWidget(sep)
-        self._lay.addWidget(self._lbl(
-            f"{len(rows)} fait{'s' if len(rows) != 1 else ''}, rangés par champ — dans "
-            f"memory/long_term.json, sur cette machine : rien n'est envoyé ailleurs.",
-            7, C.TEXT_DIM))
-
-        self._build_fields(fields, len(rows))
-        if self._error:
-            self._lay.addWidget(self._lbl(self._error, 8, C.RED))
-        self._build_list(shown)
-        self._build_form(fields)
-        self._build_bulk(shown, len(rows))
-
-        self._lay.addWidget(self._lbl(
-            "Jarvis retrouve un fait ajouté ici dès qu'il cherche dans sa mémoire ; son prompt, "
-            "lui, change à la prochaine conversation — ou tout de suite avec /compact.",
-            7, C.TEXT_DIM))
-        close = self._btn("FERMER", "dim", h=30)
-        close.clicked.connect(self.hide)
-        self._lay.addWidget(close)
-
-        self._settle(before)
-        # …and again once Qt has polished the new children, because the size
-        # hint is not final until then. Harmless when the first pass already
-        # got it right: _settle is idempotent.
-        QTimer.singleShot(0, lambda g=before: self._settle(g))
-
-    def _build_fields(self, fields: list[dict], total: int) -> None:
-        """One chip per field (the one shown is lit), each with its ✕ to delete
-        it, then « new field »."""
-        box = QWidget()
-        grid = QGridLayout(box)
-        grid.setContentsMargins(0, 4, 0, 2)
-        grid.setSpacing(4)
-        chips = [("", f"Tous · {total}", "Tous les champs")] + [
-            (f["key"], f"{self._label(f['key'])} · {f['count']}",
-             "" if f["builtin"] else "Champ créé par toi") for f in fields]
-        for i, (key, text, tip) in enumerate(chips):
-            b = self._btn(text, "chip", h=24, tip=tip)
-            b.setCheckable(True)
-            b.setChecked(key == self._field)
-            b.clicked.connect(lambda _=False, k=key: self._pick_field(k))
-            cell = b
-            if key:
-                rm = self._mini("✕", f"Supprimer le champ « {self._label(key)} »", C.RED)
-                rm.setFixedSize(22, 24)
-                rm.clicked.connect(lambda _=False, k=key: self._ask_erase(k, "delete"))
-                cell = QWidget()
-                row = QHBoxLayout(cell)
-                row.setContentsMargins(0, 0, 0, 0)
-                row.setSpacing(2)
-                row.addWidget(b, 1)
-                row.addWidget(rm)
-            grid.addWidget(cell, i // 4, i % 4)
-        new = self._btn("+NOUVEAU CHAMP", "pri", h=24, tip="Créer un champ de mémoire")
-        new.clicked.connect(lambda: self._go(_new_field=not self._new_field, _error=""))
-        grid.addWidget(new, len(chips) // 4, len(chips) % 4)
-        self._lay.addWidget(box)
-        if self._confirm in ("empty", "delete") and self._field:
-            n = next((f["count"] for f in fields if f["key"] == self._field), 0)
-            self._build_field_confirm(n)
-
-        if self._new_field:
-            name = self._line(self._draft.get("field", ""),
-                              "Nom du champ (ex. Cours Ynov, Santé, Sport)")
-            name.returnPressed.connect(self._create_field)
-            self._inputs["field"] = name
-            ok = self._btn("CRÉER", "pri", h=28, bold=True)
-            ok.clicked.connect(self._create_field)
-            no = self._btn("ANNULER", "dim", h=28)
-            no.clicked.connect(lambda: self._go(_new_field=False, _error=""))
-            self._row(name, ok, no, stretch_first=True)
-            name.setFocus()
-
-    def _build_list(self, shown: list[dict]) -> None:
-        """The facts of the field shown, newest first, each with ✎ and ✕."""
-        from html import escape
-        if not shown:
-            self._lay.addWidget(self._lbl(
-                "Rien dans ce champ pour l'instant." if self._field
-                else "Rien en mémoire pour l'instant.", 9, C.TEXT_MED))
-            return
-        # The list takes the room the rest of the panel leaves in the HUD.
-        p = self.parentWidget()
-        room = (p.height() if p is not None else 700) - 400
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFixedHeight(max(96, min(300, room, 34 * len(shown) + 10)))
-        scroll.setStyleSheet(
-            f"QScrollArea {{ border: 1px solid {C.BORDER}; border-radius: 3px; "
-            f"background: transparent; }}")
-        inner = QWidget()
-        ilay = QVBoxLayout(inner)
-        ilay.setContentsMargins(6, 6, 6, 6)
-        ilay.setSpacing(3)
-        for r in shown:
-            line = QHBoxLayout()
-            line.setContentsMargins(4, 1, 4, 1)
-            line.setSpacing(6)
-            txt = QLabel(f"<b>{escape(r['key'].replace('_', ' '))}</b> "
-                         f"<span style='color:{C.TEXT_MED}'>— {escape(r['value'])}</span>")
-            txt.setWordWrap(True)
-            txt.setFont(_font(8))
-            txt.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
-            line.addWidget(txt, 1)
-            where = "" if self._field else f"{self._label(r['category'])} · "
-            meta = self._lbl(f"{where}{r['updated'] or '—'}", 7, C.TEXT_DIM)
-            meta.setWordWrap(False)
-            line.addWidget(meta)
-            ed = self._mini("✎", "Corriger ce fait", C.PRI)
-            ed.clicked.connect(lambda _=False, row=r: self._start_edit(row))
-            line.addWidget(ed)
-            rm = self._mini("✕", "Oublier ce fait", C.RED)
-            rm.clicked.connect(lambda _=False, c=r["category"], k=r["key"]: self._forget(c, k))
-            line.addWidget(rm)
-            holder = QWidget()
-            holder.setLayout(line)
-            if self._edit == (r["category"], r["key"]):
-                holder.setObjectName("MemEditing")
-                holder.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-                holder.setStyleSheet(f"QWidget#MemEditing {{ border: 1px solid {C.PRI}; "
-                                     f"border-radius: 3px; }}")
-            ilay.addWidget(holder)
-        ilay.addStretch()
-        scroll.setWidget(inner)
-        self._lay.addWidget(scroll)
-
-    def _build_form(self, fields: list[dict]) -> None:
-        """Add a fact — or correct the one picked with ✎ — in any field."""
-        title = (f"CORRIGER « {self._edit[1].replace('_', ' ')} »" if self._edit
-                 else "AJOUTER UN FAIT")
-        self._lay.addWidget(self._lbl(title, 8, C.PRI_DIM, bold=True))
-        key = self._line(self._draft.get("key", ""), "Nom (ex. prénom de ma sœur)")
-        key.setFixedWidth(200)
-        val = self._line(self._draft.get("value", ""), "Ce que Jarvis retient (ex. Ayşe)")
-        val.setMaxLength(380)                 # memory_manager.MAX_VALUE_LENGTH
-        val.returnPressed.connect(self._save_fact)
-        self._row(key, val)
-
-        cat = QComboBox()
-        cat.setFont(_font(8))
-        cat.setFixedHeight(28)
-        cat.setStyleSheet(
-            f"QComboBox {{ background: {C.INPUT}; color: {C.TEXT}; border: 1px solid {C.BORDER}; "
-            f"border-radius: 3px; padding: 3px 8px; }}"
-            f"QComboBox:hover {{ border-color: {C.BORDER_B}; }}"
-            f"QComboBox QAbstractItemView {{ background: {C.INPUT}; color: {C.TEXT}; "
-            f"selection-background-color: {C.PRI_GHO}; border: 1px solid {C.BORDER}; }}")
-        for f in fields:
-            cat.addItem(self._label(f["key"]), f["key"])
-        idx = cat.findData(self._draft.get("cat") or self._field or "notes")
-        cat.setCurrentIndex(max(0, idx))
-        cat.setToolTip("Le champ où ranger ce fait")
-        save = self._btn("ENREGISTRER", "pri", h=28, bold=True)
-        save.clicked.connect(self._save_fact)
-        widgets = [self._lbl("dans le champ", 8, C.TEXT_DIM), cat, save]
-        if self._edit:
-            cancel = self._btn("ANNULER", "dim", h=28)
-            cancel.clicked.connect(self._cancel_edit)
-            widgets.append(cancel)
-        self._row(*widgets)
-        widgets[0].setFixedWidth(110)
-        cat.setMinimumWidth(170)
-        self._inputs.update(key=key, value=val, cat=cat)
-
-    def _confirm_row(self, warn: str, yes: QPushButton) -> None:
-        """The second click of a bulk erase: the question, then yes / keep."""
-        self._lay.addWidget(self._lbl(warn, 8, C.RED))
-        keep = self._btn("GARDER", "dim", h=30)
-        keep.clicked.connect(lambda: self._go(_confirm=""))
-        self._row(yes, keep)
-        # Enter on an unread question keeps the memory.
-        keep.setDefault(True)
-        keep.setFocus()
-
-    def _build_field_confirm(self, n: int) -> None:
-        """Delete (or empty) the field shown? Asked right under the chips."""
-        label = self._label(self._field)
-        facts = f"{n} fait{'s' if n != 1 else ''}"
-        if self._confirm == "empty":
-            what = f"Vider « {label} » de ses {facts} ? Le champ reste, vide."
-            yes = self._btn("VIDER", "danger", h=30, bold=True)
-        else:
-            what = (f"Supprimer le champ « {label} »" + (f" et ses {facts}" if n else " (il est vide)")
-                    + " ? Ce que Jarvis y aurait rangé ira dans « Notes »"
-                    + (" — recréé s'il le faut" if self._field == "notes" else "")
-                    + ". Pour le retrouver : NOUVEAU CHAMP, même nom.")
-            yes = self._btn("SUPPRIMER LE CHAMP", "danger", h=30, bold=True)
-        yes.clicked.connect(lambda: self._erase_field(keep=self._confirm == "empty"))
-        self._confirm_row(f"{what} Une copie du fichier reste dans memory/long_term.backup.json.",
-                          yes)
-
-    def _build_bulk(self, shown: list[dict], total: int) -> None:
-        """Empty the field shown, or erase everything — two clicks each."""
-        label = self._label(self._field) if self._field else ""
-        if self._confirm == "reset":
-            yes = self._btn("TOUT EFFACER", "danger", h=30, bold=True)
-            yes.clicked.connect(self._reset_all)
-            self._confirm_row(
-                f"Effacer les {total} faits, les résumés de session et les conversations du "
-                f"graphe mémoire ? Jarvis repart d'une mémoire vide, avec ses champs de départ, "
-                f"dans une nouvelle conversation. Une copie reste dans memory/long_term.backup.json "
-                f"et memory/memory_graph.backup.json.", yes)
-            return
-
-        buttons = []
-        if self._field and shown:
-            b = self._btn(f"⟲  VIDER « {label} »", "red", h=28,
-                          tip="Oublier tous les faits de ce champ, et le garder")
-            b.clicked.connect(lambda: self._ask_erase(self._field, "empty"))
-            buttons.append(b)
-        if self._field:
-            b = self._btn(f"✕  SUPPRIMER « {label} »", "red", h=28,
-                          tip="Supprimer ce champ et ses faits")
-            b.clicked.connect(lambda: self._ask_erase(self._field, "delete"))
-            buttons.append(b)
-        if total:
-            b = self._btn("⟲  TOUT EFFACER", "red", h=28,
-                          tip="Oublier chaque fait, chaque résumé et chaque conversation sauvegardée")
-            b.clicked.connect(lambda: self._go(_confirm="reset", _error=""))
-            buttons.append(b)
-        if buttons:
-            self._row(*buttons)
-
-    # ── Behaviour ──
-    # Every change rebuilds the panel on the NEXT event-loop turn, never inside
-    # the click handler: the rebuild destroys the very button that emitted the
-    # signal, and Qt is entitled to touch the sender after a slot returns —
-    # tearing it down mid-emission is how a widget ends up half-alive on screen.
-
-    def _keep_draft(self) -> None:
-        """What is typed in the form, kept across the rebuild about to happen."""
-        w = self._inputs
-        try:
-            for name in ("key", "value", "field"):
-                if name in w:
-                    self._draft[name] = w[name].text()
-            if "cat" in w:
-                self._draft["cat"] = w["cat"].currentData() or ""
-        except RuntimeError:            # widgets of a rebuild already under way
-            pass
-
-    def _go(self, keep: bool = True, **state) -> None:
-        if keep:
-            self._keep_draft()
-        for name, value in state.items():
-            setattr(self, name, value)
-        QTimer.singleShot(0, self._rebuild)
-
-    def _pick_field(self, key: str) -> None:
-        self._keep_draft()
-        if key and not self._edit:
-            self._draft["cat"] = key            # a fact added now goes in the field shown
-        self._go(keep=False, _field=key, _confirm="", _error="")
-
-    def _create_field(self) -> None:
-        from memory.memory_manager import create_field
-        self._keep_draft()
-        try:
-            key = create_field(self._draft.get("field", ""))
-        except ValueError as e:
-            self._go(keep=False, _error=str(e))
-            return
-        self._draft["field"] = ""
-        if not self._edit:
-            self._draft["cat"] = key
-        self._go(keep=False, _new_field=False, _field=key, _confirm="", _error="")
-
-    def _save_fact(self) -> None:
-        from memory.memory_manager import set_fact
-        self._keep_draft()
-        d = self._draft
-        try:
-            set_fact(d.get("cat") or "", d.get("key", ""), d.get("value", ""), old=self._edit)
-        except ValueError as e:
-            self._go(keep=False, _error=str(e))
-            return
-        d.update(key="", value="")
-        self._go(keep=False, _edit=None, _error="")
-
-    def _start_edit(self, row: dict) -> None:
-        self._keep_draft()
-        self._draft.update(key=row["key"].replace("_", " "), value=row["value"],
-                           cat=row["category"])
-        self._go(keep=False, _edit=(row["category"], row["key"]), _error="")
-
-    def _cancel_edit(self) -> None:
-        self._keep_draft()
-        self._draft.update(key="", value="")
-        self._go(keep=False, _edit=None, _error="")
-
-    def _forget(self, category: str, key: str) -> None:
-        from memory.memory_manager import forget
-        forget(key, category)
-        self._keep_draft()
-        if self._edit == (category, key):
-            self._draft.update(key="", value="")
-            self._edit = None
-        self._go(keep=False, _error="")
-
-    def _ask_erase(self, key: str, how: str) -> None:
-        """First click of « vider » / « supprimer »: show that field, ask."""
-        self._keep_draft()
-        if not self._edit:
-            self._draft["cat"] = key
-        self._go(keep=False, _field=key, _confirm=how, _error="")
-
-    def _erase_field(self, keep: bool = False) -> None:
-        from memory.memory_manager import delete_field
-        key = self._field
-        self._keep_draft()
-        label = self._label(key)
-        count = delete_field(key, keep=keep)
-        if self._edit and self._edit[0] == key:
-            self._draft.update(key="", value="")
-            self._edit = None
-        if not keep and self._draft.get("cat") == key:
-            self._draft["cat"] = ""
-        self.field_erased.emit(label, count, not keep)
-        self._go(keep=False, _confirm="", _error="", _field=key if keep else "")
-
-    def _reset_all(self) -> None:
-        from memory.memory_manager import reset_memory
-        count = reset_memory()
-        self._draft.update(key="", value="", cat="")
-        self.reset_done.emit(count)
-        self._go(keep=False, _confirm="", _edit=None, _field="", _error="")
 
 
 class ClaudeOverlay(_HudOverlay):
@@ -5613,6 +5089,7 @@ class _GraphBlock(QGraphicsObject):
         self._hot_port = -1
         self._linking = False            # this press draws a link, it does not move
         self._moved = False
+        self.current = False             # the conversation going on (set_current)
         self._text_key = None            # the title and summary _lines were cut for
         self._lines: tuple[list[str], list[str]] = ([], [])
         self.setFlags(QGraphicsItem.GraphicsItemFlag.ItemIsMovable
@@ -5631,7 +5108,7 @@ class _GraphBlock(QGraphicsObject):
             date = _display(7, QFont.Weight.DemiBold)
             date.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.2)
             title, text = _display(11, QFont.Weight.Bold), _font(8)
-            cls._F = {"date": date, "title": title, "text": text,
+            cls._F = {"date": date, "title": title, "text": text, "date_fm": QFontMetricsF(date),
                       "title_fm": QFontMetricsF(title), "text_fm": QFontMetricsF(text)}
         return cls._F
 
@@ -5655,7 +5132,7 @@ class _GraphBlock(QGraphicsObject):
 
     @property
     def is_fact(self) -> bool:
-        """A fact of the MEMORY panel, rather than a saved conversation."""
+        """A fact Jarvis saved, rather than a saved conversation."""
         return self.data.get("kind") == "fact"
 
     def caption(self) -> str:
@@ -5712,17 +5189,27 @@ class _GraphBlock(QGraphicsObject):
         g.setColorAt(0.0, qcol(C.PANEL2))
         g.setColorAt(1.0, qcol(C.PANEL))
         p.setBrush(QBrush(g))
-        p.setPen(QPen(qcol(glow or (C.PRI_DIM if self._hover else C.BORDER_B)),
-                      1.3 if glow else 1.0))
+        edge = glow or (C.GREEN if self.current else C.PRI_DIM if self._hover else C.BORDER_B)
+        p.setPen(QPen(qcol(edge), 1.3 if glow or self.current else 1.0))
         p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
         # The strip down the left side says what kind of memory it is: the
-        # second accent for a fact of the MEMORY panel, the accent for a
-        # conversation.
+        # second accent for a fact, the accent for a conversation — green for
+        # the conversation going on.
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(qcol(C.PURPLE if self.is_fact else C.PRI, 220 if sel else 130))
+        p.setBrush(qcol(C.GREEN if self.current else C.PURPLE if self.is_fact else C.PRI,
+                        220 if sel or self.current else 130))
         p.drawRoundedRect(QRectF(0.5, 18, 3, _GB_H - 36), 1.5, 1.5)
 
         f = self._fonts()
+        if self.current:
+            # A tab on its top edge, left of the middle connection point.
+            tag = "EN COURS"
+            pill = QRectF(14, -7, f["date_fm"].horizontalAdvance(tag) + 14, 14)
+            p.setBrush(qcol(C.GREEN))
+            p.drawRoundedRect(pill, 7, 7)
+            p.setFont(f["date"])
+            p.setPen(qcol(C.BG))
+            p.drawText(pill, Qt.AlignmentFlag.AlignCenter, tag)
         x, w = 16.0, _GB_W - 32.0
         p.setFont(f["date"])
         p.setPen(qcol(C.TEXT_DIM))
@@ -5826,6 +5313,8 @@ class _GraphBlock(QGraphicsObject):
         if self._moved:
             self._moved = False
             self.scene().moved.emit()
+        elif e.button() == Qt.MouseButton.LeftButton:
+            self.scene().block_clicked.emit(self.id)     # clicked, not dragged
 
     def mouseDoubleClickEvent(self, e):
         if self.port_at(e.pos()) < 0:
@@ -5972,6 +5461,7 @@ class _GraphScene(QGraphicsScene):
     unlink_asked = pyqtSignal(str, str)
     moved        = pyqtSignal()              # a block was dropped somewhere new
     open_block   = pyqtSignal(str)           # double-click: change its title
+    block_clicked = pyqtSignal(str)          # pressed and let go without moving it
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -6273,13 +5763,15 @@ class _GraphToast(QFrame):
 
 class MemoryGraphPage(QWidget):
     """GRAPHE MÉMOIRE: what Jarvis remembers as blocks, linked by hand — each
-    fact of the MEMORY panel, and each saved conversation.
+    fact it saved, and each saved conversation.
 
     Drag from one of the points on a block's sides onto another block and
     the two are linked; a block takes as many links as you like, to and from
     any other. A message says who was linked to whom. A click on a block lists
     what it is linked to, on the right, where its title can be changed and it
-    can be deleted.
+    can be deleted. A click on a conversation also makes it the conversation
+    going on (conversation_picked): the Conversation card shows what was said
+    in it and Jarvis carries on from there; its block reads EN COURS.
 
     Every change is written at once (memory/memory_graph.json for links and
     places, long_term.json for a fact renamed or deleted), and recall_memory
@@ -6290,6 +5782,7 @@ class MemoryGraphPage(QWidget):
 
     back = pyqtSignal()
     message = pyqtSignal(str)           # one line for the activity log
+    conversation_picked = pyqtSignal(str)   # a conversation clicked: carry it on
 
     _PANEL_W = 292
     _PANEL_PAD = 14
@@ -6304,6 +5797,7 @@ class MemoryGraphPage(QWidget):
         self._confirm_delete = ""        # the block DELETE was clicked once for
         self._placed: dict[str, tuple[float, float]] = {}   # where the file has the blocks
         self._arrange_anim: QVariantAnimation | None = None
+        self._current = ""               # the block of the conversation going on
         self.setObjectName("GraphPage")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(f"QWidget#GraphPage {{ background: {C.BG}; }}")
@@ -6321,14 +5815,16 @@ class MemoryGraphPage(QWidget):
         self._scene.unlink_asked.connect(self._on_unlink)
         self._scene.moved.connect(self._on_moved)
         self._scene.open_block.connect(self._edit_title)
+        self._scene.block_clicked.connect(self._on_block_clicked)
         self._scene.selectionChanged.connect(self._show_selected)
         self._view = _GraphView(self._scene, self._stage)
 
         self._empty = QLabel(
             "Jarvis n'a encore rien retenu.\n\n"
-            "Chaque fait qu'il enregistre (le panneau Memory) et chaque conversation "
-            "terminée deviennent un bloc ici, aussitôt. Tu pourras alors relier les "
-            "blocs entre eux.", self._stage)
+            "Chaque fait qu'il enregistre et chaque conversation (＋ NOUVELLE dans la "
+            "carte Conversation l'enregistre) deviennent un bloc ici, aussitôt. Tu "
+            "pourras alors relier les blocs entre eux, et reprendre une conversation "
+            "d'un clic.", self._stage)
         self._empty.setFont(_font(10))
         self._empty.setWordWrap(True)
         self._empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -6377,7 +5873,8 @@ class MemoryGraphPage(QWidget):
         row.addStretch()
         col.addLayout(row)
         hint = _text_label(8, C.TEXT_DIM,
-                           "Glisse un point ● d'un bloc jusqu'à un autre pour les relier  ·  "
+                           "Clic sur une conversation : la reprendre  ·  "
+                           "glisse un point ● d'un bloc jusqu'à un autre pour les relier  ·  "
                            "clic sur un lien puis ✕ pour le défaire  ·  molette : zoom  ·  "
                            "glisser le fond : se déplacer")
         hint.setWordWrap(True)
@@ -6507,8 +6004,7 @@ class MemoryGraphPage(QWidget):
         if armed:
             self._delete_btn.setToolTip("")
         elif block is not None and block.is_fact:
-            self._delete_btn.setToolTip("Jarvis oublie ce fait, comme ✕ dans le panneau "
-                                        "Memory, et ses liens disparaissent")
+            self._delete_btn.setToolTip("Jarvis oublie ce fait, et ses liens disparaissent")
         else:
             self._delete_btn.setToolTip("Jarvis oublie cette conversation et ses liens "
                                         "(copie dans memory/memory_graph.backup.json)")
@@ -6572,7 +6068,7 @@ class MemoryGraphPage(QWidget):
 
     # ── Reading the file ──
     def _reload(self) -> None:
-        """Every block and link: the facts of the MEMORY panel, the saved
+        """Every block and link: the facts Jarvis saved, the saved
         conversations. A block that has no place yet gets the first free one,
         and keeps it."""
         # Taken before reading: a fact saved while this runs is then seen
@@ -6601,6 +6097,8 @@ class MemoryGraphPage(QWidget):
             placed[block.id] = (spot.x(), spot.y())
         for link in graph["links"]:
             self._scene.add_edge(link["a"], link["b"])
+        if self._current in self._scene.blocks:
+            self._scene.blocks[self._current].current = True
         self._placed = {bid: (b.pos().x(), b.pos().y()) for bid, b in self._scene.blocks.items()}
         if placed:                               # our own write: not a change to read back
             self._api.place(placed)
@@ -6624,9 +6122,9 @@ class MemoryGraphPage(QWidget):
             k += 1
 
     def _poll(self) -> None:
-        """A fact saved by Jarvis, a conversation that ended, the MEMORY
-        panel changed: the page follows, and says what is new. It waits while
-        a block is held, a link drawn or a title typed."""
+        """A fact saved by Jarvis, a conversation saved or brought up to
+        date: the page follows, and says what is new. It waits while a block
+        is held, a link drawn or a title typed."""
         if (QApplication.mouseButtons() != Qt.MouseButton.NoButton
                 or self._scene.linking is not None
                 or (self._title_edit.hasFocus() and self._title_edit.isModified())):
@@ -6676,7 +6174,8 @@ class MemoryGraphPage(QWidget):
         self._panel.title.setText("FAIT  ·  " + block.data.get("field", "").upper()
                                   if block.is_fact else "CONVERSATION")
         self._meta.setText("  ·  ".join(x for x in (_fr_date(block.data),
-                                                    block.data.get("language", "")) if x))
+                                                    block.data.get("language", ""),
+                                                    "EN COURS" if block.current else "") if x))
         self._title_edit.setText(block.title)
         self._title_edit.setCursorPosition(0)
         self._summary.setText(block.data.get("summary", "") or "—")
@@ -6726,7 +6225,7 @@ class MemoryGraphPage(QWidget):
             return
         self._title_edit.setModified(False)
         if new_id != block.id:
-            # A fact renamed changes key in the MEMORY panel, so its id: the
+            # A fact renamed changes key in long_term.json, so its id: the
             # page reads it back with its links, and keeps it selected.
             self._title_for = new_id
             self._reload()
@@ -6863,6 +6362,23 @@ class MemoryGraphPage(QWidget):
         anim.finished.connect(self._view_all)
         self._arrange_anim = anim
         anim.start()
+
+    # ── The conversation going on ──
+    def _on_block_clicked(self, bid: str) -> None:
+        block = self._scene.blocks.get(bid)
+        if block is not None and not block.is_fact and bid != self._current:
+            self.conversation_picked.emit(bid)
+
+    def set_current(self, bid: str) -> None:
+        """`bid` is the conversation going on ('' for one not saved yet): its
+        block reads EN COURS, and only its block."""
+        self._current = bid
+        for b in self._scene.blocks.values():
+            if b.current != (b.id == bid):
+                b.current = b.id == bid
+                b.update()                       # a cached picture: painted again
+        if self._scene.selected_block() is not None:
+            self._show_selected()
 
     # ── On screen ──
     def repaint_blocks(self) -> None:
@@ -8490,6 +8006,8 @@ class MainWindow(QMainWindow):
     _open_editor_sig = pyqtSignal(str, str, str)   # (path, request, mode) — the editor tool
     _media_close_sig = pyqtSignal()
     _slow_sig       = pyqtSignal(object)     # dashboard figures read off the UI thread
+    _conv_sig       = pyqtSignal(object, str)      # (reopened block or None, note) — another conversation
+    _conv_saved_sig = pyqtSignal(str, str, bool)   # (block id, title, the one going on)
 
     def __init__(self):
         super().__init__()
@@ -8521,7 +8039,10 @@ class MainWindow(QMainWindow):
         self.on_interrupt      = None   # callable: () -> None — stop JARVIS mid-speech
         self.on_voice_change   = None   # callable: () -> None — rebuild session with new voice
         self.on_audio_device_change = None  # callable: () -> None — reopen audio streams
-        self.on_memory_reset = None         # callable: () -> None — new session, empty context
+        self.on_new_conversation = None     # callable: () -> None — save this one, start another
+        self.on_open_conversation = None    # callable: (block id) -> None — carry on that one
+        self.on_quit = None                 # callable: () -> None — save before the process ends
+        self._current_conv = ""             # the block of the conversation going on, once saved
         self.on_engine_change = None        # callable: () -> None — new session, other AI engine
         self.on_compact       = None        # callable: () -> None — /compact the conversation
         self._confirm_overlay  = None   # live ConfirmBanner, if one is on screen
@@ -8887,6 +8408,12 @@ class MainWindow(QMainWindow):
         # (python -m actions.lecture "<folder>" finishes it later).
         QApplication.instance().aboutToQuit.connect(
             lambda: self._stop_lecture(synthesize=False))
+        # Closing the window ends the process: the conversation going on is
+        # saved into the memory graph first.
+        QApplication.instance().aboutToQuit.connect(
+            lambda: self.on_quit and self.on_quit())
+        self._conv_sig.connect(self._show_conversation)
+        self._conv_saved_sig.connect(self._on_conversation_saved)
         self._cam_stream_sig.connect(self._on_cam_stream)
         self._cam_frame_sig.connect(self._on_cam_frame)
         self._wake_btns_sig.connect(self._refresh_wake_btns)
@@ -9758,10 +9285,9 @@ class MainWindow(QMainWindow):
         # listening and stops it, and the synthesis is made.
         self._lecture_btn = nav("headset", "Écoute le cours", "", self._toggle_lecture)
         self._style_lecture_btn(False)
-        self._mem_btn = nav("database", "Memory", "What the assistant remembers",
-                            self._open_memory_panel)
         self._graph_btn = nav("graph", "Graphe mémoire",
-                              "Les conversations sauvegardées, et les liens que tu traces entre elles",
+                              "Ce dont Jarvis se souvient : ses faits, tes conversations "
+                              "(clic sur l'une pour la reprendre), et les liens que tu traces",
                               self._toggle_graph, checkable=True)
         self._lab_btn = nav("flask", "Laboratoire",
                             "Des environnements isolés pour installer, tester et comparer du code",
@@ -10018,8 +9544,8 @@ class MainWindow(QMainWindow):
         card.setFixedWidth(258)
         self._tile_engine = Tile("chip", "AI Engine", "…")
         self._tile_engine.clicked.connect(self._open_claude_panel)
-        self._tile_memory = Tile("database", "Memory", "…", C.PURPLE)
-        self._tile_memory.clicked.connect(self._open_memory_panel)
+        self._tile_memory = Tile("graph", "Graphe mémoire", "…", C.PURPLE)
+        self._tile_memory.clicked.connect(self._open_graph)
         self._tile_voice = Tile("mic", "Voice", "…", C.GREEN)
         self._tile_voice.clicked.connect(self._toggle_mute)
         self._tile_wake = Tile("bell", "Wake word", "…", C.TEXT_DIM)
@@ -10101,8 +9627,7 @@ class MainWindow(QMainWindow):
     def _build_memory_card(self) -> Card:
         card = Card("Memory insights")
         card.add_link("Graph  ›", self._open_graph).setToolTip(
-            "Graphe mémoire : les conversations sauvegardées et leurs liens")
-        card.add_link("Open  ›", self._open_memory_panel)
+            "Graphe mémoire : les faits, les conversations sauvegardées et leurs liens")
         row = QHBoxLayout()
         row.setSpacing(10)
         self._constellation = Constellation()
@@ -10233,6 +9758,11 @@ class MainWindow(QMainWindow):
         except Exception:
             out["fields"] = []
         try:
+            from memory import memory_graph
+            out["talks"] = sum(1 for b in memory_graph.load()["blocks"] if b.get("kind") != "fact")
+        except Exception:
+            out["talks"] = None
+        try:
             from core import claude
             out["claude"] = bool(claude.binary())
             out["claude_cool"] = bool(claude.cooling())
@@ -10265,8 +9795,9 @@ class MainWindow(QMainWindow):
         tok = d.get("tokens")
         self._mem_figures["tokens"].setText(
             "--" if tok is None else f"{tok / 1000:.1f}k" if tok >= 1000 else str(tok))
-        self._tile_memory.set(status=f"{facts} facts · {len(fields)} fields", colour=C.PURPLE)
-        self._mem_btn.setToolTip(f"What the assistant remembers — {facts} facts")
+        talks = d.get("talks")
+        self._tile_memory.set(status=f"{facts} faits" + (f" · {talks} conv." if talks is not None
+                                                          else ""), colour=C.PURPLE)
 
         claude_on = d.get("engine") != "gemini"
         self._tile_engine.set(status="Gemini Live + Claude" if claude_on else "Gemini only",
@@ -10414,8 +9945,17 @@ class MainWindow(QMainWindow):
         live = _caps(7, C.GREEN, spacing=1.2)
         live.setText("● LIVE")
         w.head.addWidget(live)
+        w.head.addSpacing(8)
+        new = w.add_link("＋  NOUVELLE", self._new_conversation)
+        new.setToolTip("Enregistrer cette conversation dans le graphe mémoire "
+                       "et en commencer une nouvelle")
         lay = w.body
         lay.setSpacing(10)
+        # The block of the memory graph this conversation is, once it has one.
+        self._conv_name = _text_label(8, C.PRI)
+        self._conv_name.setWordWrap(True)
+        self._conv_name.hide()
+        lay.addWidget(self._conv_name)
 
         self._log = LogWidget()
         lay.addWidget(self._log, stretch=1)
@@ -10436,6 +9976,53 @@ class MainWindow(QMainWindow):
 
         lay.addWidget(self._build_command_bar())
         return w
+
+    # ── Conversations ────────────────────────────────────────────────────────
+
+    def _new_conversation(self) -> None:
+        """＋ NOUVELLE: Jarvis saves the conversation going on as a block of
+        the memory graph and starts an empty one (_show_conversation follows)."""
+        if self.on_new_conversation:
+            self.on_new_conversation()
+        else:
+            self._log.append_log("SYS: Nouvelle conversation impossible — "
+                                 "l'assistant n'est pas encore connecté.")
+
+    def _open_conversation(self, block_id: str) -> None:
+        """A conversation clicked in the memory graph: Jarvis carries it on."""
+        if block_id == self._current_conv:
+            return
+        if self.on_open_conversation:
+            self.on_open_conversation(block_id)
+        else:
+            self._log.append_log("SYS: Impossible de reprendre cette conversation — "
+                                 "l'assistant n'est pas encore connecté.")
+
+    def _show_conversation(self, block, note: str) -> None:
+        """Another conversation is going on: `block` (reopened from the graph,
+        with its turns) or a new one (None). The log shows what was said in
+        it, the card its name, the graph which block it is."""
+        block = block or {}
+        turns = block.get("log") or []
+        if block and not turns and block.get("summary"):
+            # Saved before the turns were kept: its summary is all there is.
+            note = f"{note}\nSYS: Résumé — {block['summary']}"
+        self._log.show_turns(turns, note)
+        self._set_current_conversation(block.get("id", ""), block.get("title", ""))
+
+    def _on_conversation_saved(self, block_id: str, title: str, current: bool) -> None:
+        self._log.append_log(f"SYS: « {title} » est enregistrée dans le graphe mémoire.")
+        if current:                  # a new conversation got its block: it is this one
+            self._set_current_conversation(block_id, title)
+        self._refresh_slow()
+
+    def _set_current_conversation(self, block_id: str, title: str) -> None:
+        self._current_conv = block_id
+        self._conv_name.setText(f"« {_short(title, 60)} »  ·  graphe mémoire")
+        self._conv_name.setToolTip(title)
+        self._conv_name.setVisible(bool(block_id))
+        if self._graph_page is not None:
+            self._graph_page.set_current(block_id)
 
     def _build_menu(self) -> QWidget:
         """The settings, behind the gear of the top bar: the everyday
@@ -10631,6 +10218,8 @@ class MainWindow(QMainWindow):
                 return
             self._graph_page.back.connect(self._go_home)
             self._graph_page.message.connect(self._log.append_log)
+            self._graph_page.conversation_picked.connect(self._open_conversation)
+            self._graph_page.set_current(self._current_conv)
             self._mode_stack.addWidget(self._graph_page)
         self._set_page(self._graph_page, "GRAPHE MÉMOIRE", self._graph_btn)
 
@@ -11683,29 +11272,6 @@ class MainWindow(QMainWindow):
         if self.on_audio_device_change:
             self.on_audio_device_change()
 
-    # ── Memory panel ─────────────────────────────────────────────────────────
-
-    def _open_memory_panel(self):
-        old = getattr(self, "_memory_overlay", None)
-        if old is not None:                 # a second click must not stack two panels
-            old.hide()
-            old.deleteLater()
-        ov = MemoryOverlay(parent=self.centralWidget())
-        ov.reset_done.connect(self._on_memory_reset)
-        ov.field_erased.connect(
-            lambda label, n, deleted: self._log.append_log(
-                f"SYS: Memory — field {label} {'deleted' if deleted else 'emptied'} "
-                f"({n} facts forgotten)."))
-        self._centre_overlay(ov)
-        self._memory_overlay = ov
-
-    def _on_memory_reset(self, count: int):
-        self._log.append_log(f"SYS: Memory reset — {count} facts forgotten.")
-        # The live session still carries the old memory in its prompt and its
-        # context; only a fresh one actually forgets.
-        if self.on_memory_reset:
-            self.on_memory_reset()
-
     # ── Claude ───────────────────────────────────────────────────────────────
 
     def _open_claude_panel(self):
@@ -11982,7 +11548,8 @@ class MainWindow(QMainWindow):
         self._input.clear()
         self._log.append_log(f"You: {txt}")
         if self.on_text_command:
-            threading.Thread(target=self.on_text_command, args=(txt,), daemon=True).start()
+            # typed=True: a turn of the conversation, kept in its memory block
+            threading.Thread(target=self.on_text_command, args=(txt, True), daemon=True).start()
 
     def _apply_state(self, state: str):
         self.hud.state    = state
@@ -12109,12 +11676,39 @@ class JarvisUI:
         self._win.on_audio_device_change = cb
 
     @property
-    def on_memory_reset(self):
-        return self._win.on_memory_reset
+    def on_new_conversation(self):
+        return self._win.on_new_conversation
 
-    @on_memory_reset.setter
-    def on_memory_reset(self, cb):
-        self._win.on_memory_reset = cb
+    @on_new_conversation.setter
+    def on_new_conversation(self, cb):
+        self._win.on_new_conversation = cb
+
+    @property
+    def on_open_conversation(self):
+        return self._win.on_open_conversation
+
+    @on_open_conversation.setter
+    def on_open_conversation(self, cb):
+        self._win.on_open_conversation = cb
+
+    @property
+    def on_quit(self):
+        return self._win.on_quit
+
+    @on_quit.setter
+    def on_quit(self, cb):
+        self._win.on_quit = cb
+
+    def show_conversation(self, block: dict | None, note: str = "") -> None:
+        """Thread-safe: another conversation is going on — `block` reopened
+        from the memory graph (with its "log"), or a new one (None). The log
+        shows its turns, after `note`."""
+        self._win._conv_sig.emit(block, str(note or ""))
+
+    def conversation_saved(self, block_id: str, title: str, current: bool) -> None:
+        """Thread-safe: a conversation was saved as block `block_id`;
+        `current` when it is the one still going on."""
+        self._win._conv_saved_sig.emit(str(block_id), str(title or ""), bool(current))
 
     @property
     def on_engine_change(self):

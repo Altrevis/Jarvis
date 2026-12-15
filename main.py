@@ -662,7 +662,9 @@ class JarvisLive:
         self.ui.on_interrupt      = self.interrupt
         self.ui.on_voice_change   = self._on_voice_change     # voice picker → rebuild session
         self.ui.on_audio_device_change = self._on_audio_device_change
-        self.ui.on_memory_reset   = self._on_memory_reset     # MEMORY → RESET ALL
+        self.ui.on_new_conversation  = self.new_conversation   # ＋ NOUVELLE in the Conversation card
+        self.ui.on_open_conversation = self.open_conversation  # a conversation clicked in the graph
+        self.ui.on_quit              = self.save_before_quit   # the window closes
         self.ui.on_engine_change  = self._on_engine_change    # CLAUDE ↔ GEMINI → rebuild session
         self.ui.on_compact        = self.compact              # /compact banner → compact
         self.ui.on_briefing       = self.briefing             # BRIEFING button → briefing now
@@ -680,7 +682,7 @@ class JarvisLive:
         #
         # Deliberately in RAM only, never written to disk. Persisting it would
         # make a fresh launch continue yesterday's conversation, which sounds
-        # appealing but breaks the session-summary flow: _save_session_summary
+        # appealing but breaks the session-summary flow: _save_conversation
         # runs at shutdown and the morning briefing pops it the next day. A
         # conversation that never ends never produces a summary, and the
         # "yesterday we talked about…" line silently disappears.
@@ -692,6 +694,20 @@ class JarvisLive:
         self._proactive        = ProactiveEngine()
         self._last_user_speech = time.monotonic()  # updated on every user utterance
         self._session_log: list[str] = []          # conversation turns for end-of-session summary
+
+        # ── The conversation going on ─────────────────────────────────────
+        # One conversation is one block of the memory graph. It is saved — a
+        # title, a summary, its turns — when a session ends, when the user
+        # starts another (＋ NOUVELLE) or reopens one from the graph, and when
+        # the window closes; carried on later, it keeps its block. A token
+        # names each conversation, so a save still running when the next one
+        # starts writes to the block of the conversation it was taken from.
+        self._conv_token   = 0
+        self._conv_blocks: dict[int, str] = {}     # token → its block, once it has one
+        self._conv_saved:  dict[int, int] = {}     # token → turns already in its block
+        self._conv_log: list[dict] = []            # its turns: {"who", "at", "text"}
+        self._conv_context = ""                    # a reopened one, for the system prompt
+        self._save_lock: asyncio.Lock | None = None
         # What /compact kept of the conversation: written into the system
         # prompt of every fresh session from then on, so the thread survives
         # the context it replaces. RAM only, like the resumption handle.
@@ -893,18 +909,113 @@ class JarvisLive:
         voice is a deliberate, rare act; losing it on a dropped packet was not."""
         self.request_reconnect(keep_context=False, reason="new voice")
 
-    def _on_memory_reset(self):
-        """The user erased the memory from the MEMORY panel.
+    # ── Conversations: new, reopened, saved ─────────────────────────────────
 
-        The file is already empty; what still remembers is the live session —
-        the old memory block sits in its system prompt and the conversation in
-        its context. So the session is rebuilt WITHOUT the resumption handle,
-        and the transcript kept for the end-of-session summary is dropped too,
-        or shutting down would write a summary of the erased conversation back
-        into the fresh memory."""
-        self._session_log = []
-        self._compact_summary = ""      # a summary of the erased conversation, too
-        self.request_reconnect(keep_context=False, reason="memory reset")
+    def _on_loop(self, fn, *args) -> None:
+        """Run `fn` on the session's loop, where the turns are recorded, so a
+        conversation is never swapped in the middle of one. Any thread."""
+        loop = self._loop
+        if loop is not None and loop.is_running():
+            loop.call_soon_threadsafe(fn, *args)
+        else:
+            fn(*args)
+
+    def _record_turn(self, who: str, text: str) -> None:
+        """One turn of the conversation going on — `who` is "you" or "ai" —
+        for its summary (_session_log) and for its block (_conv_log)."""
+        self._session_log.append(f"{'User' if who == 'you' else self._asst_name}: {text}")
+        self._conv_log.append({"who": who, "at": datetime.now().strftime("%H:%M"), "text": text})
+
+    def _conv_snapshot(self) -> dict | None:
+        """What saving the conversation going on needs, copied now: it may be
+        replaced before the save is done. None when there is nothing to save —
+        no turn since the last save, or the user has not said anything yet (a
+        briefing alone is not a conversation)."""
+        log, token = self._conv_log, self._conv_token
+        if (len(log) <= self._conv_saved.get(token, 0) or len(log) < 2
+                or not any(e["who"] == "you" for e in log)):
+            return None
+        return {"token": token, "log": list(log), "work": list(self._session_log)}
+
+    def _start_conversation(self, block: dict | None = None, note: str = "") -> None:
+        """Make `block` (a conversation of the memory graph, with its "log")
+        the conversation going on, or a new empty one when None. The one
+        before is saved in the background. On the loop's thread."""
+        snap = self._conv_snapshot()
+        saving = snap is not None and self._loop is not None and self._loop.is_running()
+        if saving:
+            self._loop.create_task(self._save_conversation(snap))
+        self._conv_token += 1
+        log = list((block or {}).get("log") or [])
+        self._conv_log = log
+        self._conv_saved[self._conv_token] = len(log)
+        summary = (block or {}).get("summary", "")
+        # What the summary and /compact will read: the summary of what was
+        # said before, then the latest turns, as a compacted conversation is.
+        self._session_log = (([f"(Earlier in this conversation) {summary}"] if summary else [])
+                             + [f"{'User' if e['who'] == 'you' else self._asst_name}: {e['text']}"
+                                for e in log[-30:]])
+        self._compact_summary = ""
+        self._conv_context = self._reopened_context(block) if block else ""
+        if block:
+            self._conv_blocks[self._conv_token] = block["id"]
+        self.ui.show_conversation(block, note or (
+            "SYS: Nouvelle conversation" + (" — la précédente s'enregistre dans le graphe mémoire."
+                                            if saving else ".")))
+        self._resume_handle = None
+        self.request_reconnect(keep_context=False,
+                               reason="conversation reopened" if block else "new conversation")
+
+    def _reopened_context(self, block: dict) -> str:
+        """A reopened conversation as the new session is told it: its title,
+        its summary, its latest turns (about 8,000 characters at most)."""
+        turns, size = [], 0
+        for e in reversed(block.get("log") or []):
+            line = f"{'User' if e['who'] == 'you' else self._asst_name}: {e['text'][:600]}"
+            if size + len(line) > 8000:
+                break
+            turns.append(line)
+            size += len(line)
+        text = f"« {block.get('title', '')} » — {block.get('date', '')}\nSummary: {block.get('summary', '')}"
+        if turns:
+            text += "\nLatest turns:\n" + "\n".join(reversed(turns))
+        return text
+
+    def new_conversation(self) -> None:
+        """＋ NOUVELLE in the Conversation card: the conversation going on is
+        saved as its block of the memory graph, and an empty one starts.
+        Any thread."""
+        self._on_loop(self._start_conversation)
+
+    def open_conversation(self, block_id: str) -> None:
+        """A conversation clicked in the memory graph becomes the one going
+        on: the one before is saved, the Conversation card shows what was
+        said, and a fresh session carries on from it. Any thread."""
+        self._on_loop(self._open_conversation, block_id)
+
+    def _open_conversation(self, block_id: str) -> None:
+        if block_id == self._conv_blocks.get(self._conv_token):
+            return                              # already the one going on
+        from memory import memory_graph
+        block = memory_graph.conversation(block_id)
+        if block is None:
+            self.ui.write_log("SYS: Cette conversation n'est plus dans le graphe mémoire.")
+            return
+        self._start_conversation(block, f"SYS: Conversation reprise — « {block.get('title', '')} »")
+
+    def save_before_quit(self, timeout: float = 15.0) -> None:
+        """The window is closing: save the conversation going on before the
+        process ends — the session's thread dies with it. Waits for the save
+        (and for one already running), `timeout` seconds at most. Qt thread."""
+        loop = self._loop
+        if loop is None or not loop.is_running():
+            return
+        fut = asyncio.run_coroutine_threadsafe(
+            self._save_conversation(summary_timeout=timeout - 3), loop)
+        try:
+            fut.result(timeout)
+        except Exception as e:
+            print(f"[Memory] ⚠️ Conversation not saved before quitting: {e!r}")
 
     # ── /compact ─────────────────────────────────────────────────────────────
     # Every turn of the Live conversation re-reads everything said so far, so
@@ -956,8 +1067,11 @@ class JarvisLive:
                     return
                 summary = fresh
             self._compact_summary = summary
-            # The summary stands in for the turns it covers, for the end-of-
-            # session summary too — one line, so this reconnect saves none.
+            if summary:
+                # It covers a reopened conversation's past too: told once is enough.
+                self._conv_context = ""
+            # The summary stands in for the turns it covers, for the summary
+            # of the conversation too (its block keeps every turn: _conv_log).
             self._session_log = [f"(Earlier in this conversation) {summary}"] if summary else []
             await asyncio.to_thread(usage.compact_done)
             self.ui.write_log(f"SYS: /compact — {len(log)} turns kept as a "
@@ -1060,7 +1174,10 @@ class JarvisLive:
         self.ui.write_log(f"SYS: Remote — {n} paired phone(s) forgotten.")
         return n
 
-    def _on_text_command(self, text: str):
+    def _on_text_command(self, text: str, typed: bool = False):
+        """A message for the model. `typed`: the user wrote it in the
+        Conversation card — a turn of the conversation, unlike the messages
+        the window sends by itself (a file dropped, a quiz finished)."""
         if text.strip().lower() == "/compact":
             # A command for the app, not a message for the model — and allowed
             # while asleep: compacting does not need anyone to answer.
@@ -1074,6 +1191,8 @@ class JarvisLive:
         if self._wake_enabled and not self._awake:
             self.ui.write_log("SYS: I'm asleep — say 'Hey Jarvis' or tap WAKE NOW first.")
             return
+        if typed:
+            self._loop.call_soon_threadsafe(self._record_turn, "you", text)
         asyncio.run_coroutine_threadsafe(
             self.session.send_client_content(
                 turns={"role": "user", "parts": [{"text": text}]},
@@ -1263,6 +1382,12 @@ class JarvisLive:
         parts = [time_ctx, identity_ctx]
         if mem_str:
             parts.append(mem_str)
+        if self._conv_context:
+            parts.append(
+                "[THE CONVERSATION YOU ARE CARRYING ON — the user reopened it from "
+                "their memory graph. Carry on from it as if you remembered it; do not "
+                "greet them again or mention this note unless asked]\n"
+                + self._conv_context + "\n")
         if self._compact_summary:
             parts.append(
                 "[THE CONVERSATION SO FAR — compacted with /compact to save tokens. "
@@ -1494,7 +1619,7 @@ class JarvisLive:
             elif name == "shutdown_jarvis":
                 self.ui.write_log("SYS: Shutdown requested.")
                 async def _do_shutdown():
-                    await self._save_session_summary()
+                    await self._save_conversation(summary_timeout=12)
                     if self.session:
                         try:
                             await self.session.send_client_content(
@@ -1836,7 +1961,7 @@ class JarvisLive:
                             if full_in:
                                 self._last_out_logged = ""   # new exchange
                                 self.ui.write_log(f"You: {full_in}")
-                                self._session_log.append(f"User: {full_in}")
+                                self._record_turn("you", full_in)
                                 if self._dashboard:
                                     asyncio.create_task(self._dashboard.broadcast({
                                         "type": "log", "speaker": "user",
@@ -1855,7 +1980,7 @@ class JarvisLive:
                             if full_out:
                                 self._last_out_logged = full_out
                                 self.ui.write_log(f"{self._asst_name}: {full_out}")
-                                self._session_log.append(f"{self._asst_name}: {full_out}")
+                                self._record_turn("ai", full_out)
                                 if self._dashboard:
                                     asyncio.create_task(self._dashboard.broadcast({
                                         "type": "log", "speaker": "jarvis",
@@ -2152,19 +2277,53 @@ class JarvisLive:
 
     # ── Session memory ──────────────────────────────────────────────────────────
 
-    async def _save_session_summary(self) -> None:
-        """Summarise the current session in 1-2 sentences and save to long_term.json."""
-        log = self._session_log
-        if len(log) < 3:          # need at least one exchange to be worth saving
-            return
-        self._session_log = []    # reset immediately so the next session starts clean
+    async def _save_conversation(self, snap: dict | None = None,
+                                 summary_timeout: float = 45.0) -> None:
+        """Save a conversation (_conv_snapshot; the one going on when None)
+        as its block of the memory graph: a title and a summary by Gemini, and
+        every turn. The block it already has, if it has one. One save at a
+        time: the next waits, then finds the block the first one made."""
+        if self._save_lock is None:
+            self._save_lock = asyncio.Lock()
+        if snap is None:
+            snap = self._conv_snapshot()
+        async with self._save_lock:
+            token = snap["token"] if snap else None
+            if snap is None or len(snap["log"]) <= self._conv_saved.get(token, 0):
+                return
+            memory = await asyncio.to_thread(load_memory)
+            lang_entry = memory.get("identity", {}).get("language", {})
+            lang = (lang_entry.get("value", "") if isinstance(lang_entry, dict)
+                    else str(lang_entry)).strip() or "English"
+            try:
+                title, summary = await asyncio.wait_for(
+                    asyncio.to_thread(self._summarize_conversation, snap["work"], lang),
+                    summary_timeout)
+            except Exception as e:                  # noqa: BLE001 — the turns are kept anyway
+                print(f"[Memory] ⚠️ Conversation summary failed: {e!r}")
+                title, summary = "", ""
+            if not summary:
+                # No summary is no reason to lose what was said: the user's
+                # first words stand in for it.
+                said = [e["text"] for e in snap["log"] if e["who"] == "you"]
+                summary = " / ".join(said[:2])[:280]
+            block = await asyncio.to_thread(
+                save_session_summary, summary, lang, title, snap["log"],
+                self._conv_blocks.get(token, ""))
+            if not block:
+                self.ui.write_log("ERR: La conversation n'a pas pu être enregistrée "
+                                  "dans le graphe mémoire.")
+                return
+            self._conv_blocks[token] = block["id"]
+            self._conv_saved[token] = len(snap["log"])
+            self.ui.conversation_saved(block["id"], block.get("title", ""),
+                                       token == self._conv_token)
 
-        memory = load_memory()
-        lang_entry = memory.get("identity", {}).get("language", {})
-        lang = (lang_entry.get("value", "") if isinstance(lang_entry, dict) else str(lang_entry)).strip()
-        lang = lang or "English"
-
-        convo = "\n".join(log[-40:])   # cap at last 40 turns to stay within token budget
+    def _summarize_conversation(self, work: list[str], lang: str) -> tuple[str, str]:
+        """(title, summary) of a conversation, by Gemini; ('', '') when
+        nothing answered. A conversation that was compacted or reopened
+        starts with the summary of what came before."""
+        convo = "\n".join(work[-40:])   # cap at last 40 turns to stay within token budget
         # The title names the conversation's block in the MEMORY GRAPH page.
         prompt = (
             f"Summarize this conversation in {lang}. First line: a title of at most "
@@ -2174,19 +2333,11 @@ class JarvisLive:
             "personal name, even if the assistant used one. "
             "Output ONLY these two lines, nothing else:\n\n" + convo
         )
-        try:
-            from core import gemini
-            text = await asyncio.to_thread(
-                gemini.text, prompt, gemini.SMART, None, 30_000,
-            )
-            lines = [re.sub(r"^(title|titre|summary|résumé)\s*:\s*", "", l.strip(" #*\"«»"),
-                            flags=re.I)
-                     for l in (text or "").strip().splitlines() if l.strip()]
-            title, summary = (lines[0], " ".join(lines[1:])) if len(lines) > 1 else ("", " ".join(lines))
-            if summary:
-                save_session_summary(summary, lang, title)
-        except Exception as e:
-            print(f"[Memory] ⚠️ Session summary failed: {e}")
+        text = _gemini.text(prompt, _gemini.SMART, None, 30_000)
+        lines = [re.sub(r"^(title|titre|summary|résumé)\s*:\s*", "", l.strip(" #*\"«»"),
+                        flags=re.I)
+                 for l in (text or "").strip().splitlines() if l.strip()]
+        return (lines[0], " ".join(lines[1:])) if len(lines) > 1 else ("", " ".join(lines))
 
     # ── System monitor ──────────────────────────────────────────────────────────
 
@@ -2334,6 +2485,7 @@ class JarvisLive:
                         turn_complete=True,
                     )
                     self.ui.write_log(f"[Web]: {text}")
+                    self._record_turn("you", text)
                 else:
                     print(f"[Dashboard] Dropped command (no session): {text}")
             except asyncio.TimeoutError:
@@ -2581,9 +2733,11 @@ class JarvisLive:
                     self._conn_backoff = 3
             finally:
                 self.session = None
-                # Only save if there was a real conversation (≥3 turns)
-                if len(self._session_log) >= 3:
-                    asyncio.create_task(self._save_session_summary())
+                # The conversation is saved as it stands (it goes on after
+                # the reconnect, in the same block) — when something was said.
+                snap = self._conv_snapshot()
+                if snap is not None:
+                    asyncio.create_task(self._save_conversation(snap))
 
             self.set_speaking(False)
             self.ui.set_state("SLEEPING")
