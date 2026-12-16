@@ -505,7 +505,8 @@ def python_licences(root: Path) -> dict[str, str]:
                 value = value.strip()
                 if field == "Name":
                     name = value
-                elif field in ("License-Expression", "License") and not lic:
+                elif (field in ("License-Expression", "License") and not lic
+                      and value.upper() not in ("UNKNOWN", "NONE", "")):   # then the classifiers say
                     lic = value
                 elif field == "Classifier" and "License ::" in value:
                     classifiers.append(value.split("::")[-1].strip())

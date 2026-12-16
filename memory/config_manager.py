@@ -410,3 +410,40 @@ def get_gateway_config() -> dict:
 def save_gateway_config(url: str, key: str, tiers) -> None:
     _patch_config(gateway_url=(url or "").strip(), gateway_key=(key or "").strip(),
                   gateway_tiers=[t for t in ("fast", "smart") if t in set(tiers or ())])
+
+
+# ── Interface and voice preferences (AMELIORATIONS.md, lot 1) ────────────────
+
+# Live subtitles under the core (#14): "normal", "large" for a demo in front
+# of a jury, or "off".
+CAPTION_MODES = ("normal", "large", "off")
+
+
+def get_captions() -> str:
+    mode = str(load_api_keys().get("captions", "normal") or "normal").lower()
+    return mode if mode in CAPTION_MODES else "normal"
+
+
+def save_captions(mode: str) -> None:
+    if mode in CAPTION_MODES:
+        _patch_config(captions=mode)
+
+
+# The response persona (#15): a key of core.persona.PERSONAS. Checked there,
+# not here, so this file does not have to know the list.
+def get_persona() -> str:
+    return str(load_api_keys().get("persona", "standard") or "standard").lower()
+
+
+def save_persona(key: str) -> None:
+    _patch_config(persona=str(key or "standard").lower())
+
+
+# Page transitions and the cards' cascade (#10). True turns every animation
+# into an instant change.
+def get_reduce_motion() -> bool:
+    return bool(load_api_keys().get("reduce_motion", False))
+
+
+def save_reduce_motion(enabled: bool) -> None:
+    _patch_config(reduce_motion=bool(enabled))

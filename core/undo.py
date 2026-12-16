@@ -51,29 +51,56 @@ class _Entry:
     label:   str                    # human sentence, spoken back to the user
     undo:    Callable[[], str]      # returns a short result string
     at:      float = field(default_factory=time.monotonic)
+    id:      int = 0                # see _next_id
 
 
 _stack: list[_Entry] = []
 _lock = threading.Lock()
+# Ids go up by one per push and start at the launch time in milliseconds, so
+# they are never reused even across launches: a line of yesterday's journal
+# (#50) can never match an entry of today's stack, which starts empty.
+_next_id = int(time.time() * 1000)
 
 
-def push_undo(label: str, undo_fn: Callable[[], str]) -> None:
+def push_undo(label: str, undo_fn: Callable[[], str]) -> int | None:
     """Record that `label` just happened and `undo_fn()` reverses it.
+
+    Returns the entry's id, which the action journal (core/journal.py) keeps
+    so its page can offer « Annuler » on that line — or None if nothing was
+    recorded.
 
     Called from action handlers, which run in executor threads — hence the
     lock. Never raises: a broken undo registration must not take down the
     action that actually succeeded."""
+    global _next_id
     if not callable(undo_fn):
-        return
+        return None
     try:
         with _lock:
-            _stack.append(_Entry(label=str(label)[:120], undo=undo_fn))
+            _next_id += 1
+            _stack.append(_Entry(label=str(label)[:120], undo=undo_fn, id=_next_id))
             # Drop the oldest rather than refusing the newest: the recent past
             # is what people ask to undo.
             while len(_stack) > MAX_DEPTH:
                 _stack.pop(0)
+            return _next_id
     except Exception as e:                                  # pragma: no cover
         print(f"[Undo] push failed: {e}")
+        return None
+
+
+def top_id() -> int | None:
+    """Id of the entry `undo_last()` would reverse, or None."""
+    with _lock:
+        return _stack[-1].id if _stack else None
+
+
+def last_pushed() -> int:
+    """The newest id handed out (the starting point before the first push).
+    main.py compares it before and after a tool runs to learn which undo entry
+    the tool pushed."""
+    with _lock:
+        return _next_id
 
 
 def can_undo() -> bool:
@@ -93,13 +120,21 @@ def history() -> list[str]:
         return [e.label for e in reversed(_stack)]
 
 
-def undo_last() -> str:
+def undo_last(expect_id: int | None = None) -> str:
     """Reverse the most recent reversible operation.
+
+    `expect_id`: the journal's « Annuler » button passes the id of its line,
+    and nothing happens unless that entry is still the top of the stack — the
+    stack unwinds in order, and something else may have been pushed or undone
+    since the page was drawn. Without it, this is exactly saying « annule ».
 
     The entry is popped *before* running so a failing undo cannot be retried
     forever against a world that has already moved on (the file the user is
     trying to restore may have been deleted by something else since)."""
     with _lock:
+        if expect_id is not None and (not _stack or _stack[-1].id != expect_id):
+            return ("That action can no longer be undone from here: something "
+                    "more recent has to be undone first, or it already was.")
         entry = _stack.pop() if _stack else None
 
     if entry is None:

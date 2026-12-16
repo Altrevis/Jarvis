@@ -14,9 +14,24 @@ the files, the search, the terminal's commands and every call to Claude.
                 Shift+Tab), pairs closed as they are typed, Ctrl+/ comments,
                 Alt+↑/↓ moves lines, Ctrl+F / Ctrl+H find and replace, Ctrl+G
                 a line, Ctrl+P a file of the folder.
-    TERMINAL    F5 runs the file (with the project's .venv for Python); any
-                command runs in the folder, and what is typed while it runs
-                goes to its input.
+    TERMINAL    real shells in tabs (_PtyTerminal, idea #34): $SHELL, or
+                PowerShell on Windows, in a pseudo-terminal (actions/editor.py
+                Pty) whose screen pyte keeps and _PtyView draws in the colours
+                of C. python, npm init, git commit, vim, ssh work as in any
+                terminal. The project's venv comes first on PATH, never this
+                app's. F5 runs the file in an idle shell; INTERROMPRE sends
+                Ctrl+C. Without ptyprocess/pywinpty and pyte, _Terminal: one
+                command at a time, what is typed while it runs goes to its input.
+    PROBLÈMES   what is wrong in the open files, underlined in waves, a dot in
+                the gutter, listed under the code (a click goes to the line).
+                actions/lsp.py asks a language server (pyright, TypeScript…)
+                when the user has one; else Python gets a quick check of its
+                own. INSTALLER types the install command in the terminal — the
+                developer reads it and presses Entrée; never into Jarvis.
+    GIT         the third mode of the left column (Ctrl+Shift+G, idea #33):
+                branches and stashes there, the commit graph and the diffs in
+                the centre, staging and commits on the right — ui_git.py,
+                made the first time it opens; a file tab brings the code back.
     CLAUDE      ask / edit / task, see actions/editor.py. Ctrl+L asks about the
                 selection, Ctrl+K changes it.
 
@@ -34,16 +49,18 @@ import html
 import itertools
 import os
 import re
+import shlex
+import sys
 import threading
 import time
 from pathlib import Path
 
 from PyQt6.QtCore import (
-    QDir, QEvent, QFile, QModelIndex, QPoint, QRect, QRegularExpression, QSize,
-    QSortFilterProxyModel, Qt, QTimer, QUrl, pyqtSignal,
+    QDir, QEvent, QFile, QModelIndex, QPoint, QPointF, QRect, QRectF, QRegularExpression,
+    QSize, QSortFilterProxyModel, Qt, QTimer, QUrl, pyqtSignal,
 )
 from PyQt6.QtGui import (
-    QDesktopServices, QFileSystemModel, QFont, QFontMetricsF, QKeySequence, QPainter,
+    QColor, QDesktopServices, QFileSystemModel, QFont, QFontMetricsF, QKeySequence, QPainter,
     QPixmap, QShortcut, QSyntaxHighlighter, QTextCharFormat, QTextCursor, QTextDocument,
     QTextFormat,
 )
@@ -51,7 +68,7 @@ from PyQt6.QtWidgets import (
     QAbstractItemView, QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
     QListWidget, QListWidgetItem, QMenu, QPlainTextEdit, QPushButton, QScrollArea,
     QSizePolicy, QSplitter, QStackedWidget, QTabBar, QTextBrowser, QTextEdit, QToolButton,
-    QTreeView, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QToolTip, QTreeView, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ui import (
@@ -59,6 +76,7 @@ from ui import (
     _text_label, qcol,
 )
 from actions import editor as api
+from actions import lsp
 from core import claude as _claude
 
 
@@ -561,7 +579,10 @@ class _CodeView(QPlainTextEdit):
         super().__init__(parent)
         self.lang = lang
         self.indent = indent
-        self._marks: dict[str, list] = {"line": [], "find": [], "flash": [], "brackets": []}
+        self._marks: dict[str, list] = {"line": [], "find": [], "flash": [], "brackets": [],
+                                        "diag": []}
+        self.diags: list = []                       # lsp.Diag of this file (#34)
+        self._diag_lines: dict[int, str] = {}       # line → its worst severity, for the gutter
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.setFont(_mono(size))
@@ -643,6 +664,13 @@ class _CodeView(QPlainTextEdit):
             if block.isVisible() and bottom >= e.rect().top():
                 p.setPen(qcol(C.PRI if a <= n <= b else C.TEXT_DIM))
                 p.drawText(0, top, w, fm_h, int(Qt.AlignmentFlag.AlignRight), str(n + 1))
+                sev = self._diag_lines.get(n)
+                if sev:                               # a problem on this line
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(qcol(C.RED if sev == "error" else C.ACC2 if sev == "warning"
+                                    else C.PRI))
+                    p.drawEllipse(QPointF(6, top + fm_h / 2), 3, 3)
+                    p.setBrush(Qt.BrushStyle.NoBrush)
             block = block.next()
             top = bottom
             bottom = top + round(self.blockBoundingRect(block).height())
@@ -659,8 +687,59 @@ class _CodeView(QPlainTextEdit):
     # ── Marks: the current line, matches, brackets, what Claude changed ──
     def set_marks(self, kind: str, marks: list) -> None:
         self._marks[kind] = marks
-        self.setExtraSelections(self._marks["line"] + self._marks["flash"]
+        self.setExtraSelections(self._marks["line"] + self._marks["flash"] + self._marks["diag"]
                                 + self._marks["find"] + self._marks["brackets"])
+
+    def set_diagnostics(self, diags: list) -> None:
+        """The problems of the file: a wavy line under each (red, amber,
+        blue), a dot in the gutter, the message when the mouse rests on it."""
+        self.diags = list(diags)
+        doc = self.document()
+        order = {"error": 0, "warning": 1, "info": 2}
+        self._diag_lines = {}
+        marks = []
+        for d in self.diags[:400]:
+            ba = doc.findBlockByNumber(d.line)
+            if not ba.isValid():
+                continue
+            bb = doc.findBlockByNumber(max(d.line, d.end_line))
+            bb = bb if bb.isValid() else ba
+            start = ba.position() + min(d.col, max(0, ba.length() - 1))
+            end = bb.position() + min(d.end_col, max(0, bb.length() - 1))
+            if end <= start:                          # an empty range: the word, or a char
+                end = min(start + 1, ba.position() + max(0, ba.length() - 1))
+                if end <= start and start > ba.position():
+                    start -= 1
+            colour = qcol(C.RED if d.severity == "error" else C.ACC2 if d.severity == "warning"
+                          else C.PRI)
+            sel = QTextEdit.ExtraSelection()
+            fmt = QTextCharFormat()
+            fmt.setUnderlineStyle(QTextCharFormat.UnderlineStyle.WaveUnderline)
+            fmt.setUnderlineColor(colour)
+            sel.format = fmt
+            cur = QTextCursor(doc)
+            cur.setPosition(start)
+            cur.setPosition(max(start, end), QTextCursor.MoveMode.KeepAnchor)
+            sel.cursor = cur
+            marks.append(sel)
+            was = self._diag_lines.get(d.line)
+            if was is None or order.get(d.severity, 3) < order.get(was, 3):
+                self._diag_lines[d.line] = d.severity
+        self.set_marks("diag", marks)
+        self._gutter.update()
+
+    def viewportEvent(self, e) -> bool:
+        if e.type() == QEvent.Type.ToolTip and self.diags:
+            cur = self.cursorForPosition(e.pos())
+            line, col = cur.blockNumber(), cur.positionInBlock()
+            said = [d.message for d in self.diags
+                    if (d.line, d.col) <= (line, col) <= (max(d.line, d.end_line),
+                                                          max(d.end_col, d.col + 1))]
+            if said:
+                QToolTip.showText(e.globalPos(), "\n".join(dict.fromkeys(said))[:1500], self)
+                return True
+            QToolTip.hideText()
+        return super().viewportEvent(e)
 
     def _mark(self, start: int, end: int, colour, full: bool = False) -> QTextEdit.ExtraSelection:
         sel = QTextEdit.ExtraSelection()
@@ -1082,6 +1161,7 @@ class _Doc:
         self.gone = False             # deleted on disk
         self.conflict = False         # changed on disk while changed here too
         self.close_btn: "_TabClose | None" = None
+        self.checked = ""             # the path its diagnostics are asked for (#34)
 
     @property
     def view(self) -> _CodeView | None:
@@ -1695,6 +1775,738 @@ class _Terminal(QFrame):
         if self.run:
             self.run.stop()
 
+    # The same calls as _PtyTerminal's, for the page.
+    def saved_history(self) -> list[str]:
+        return self.field.history
+
+    def focus_input(self) -> None:
+        self.field.setFocus()
+
+    def open_here(self, path: str) -> None:
+        self.set_cwd(path)
+
+    def type_command(self, line: str, run: bool = True) -> None:
+        """Run a command line; with run=False only put it in the field, for
+        the developer to read and send."""
+        if run:
+            self.start(api.shell_command(line), self.cwd, line)
+        else:
+            self.field.setText(line)
+            self.field.setFocus()
+
+
+# ── The real terminal: a shell in a pseudo-terminal (idea #34) ───────────────
+#
+# Used when ptyprocess (pywinpty on Windows) and pyte are installed; without
+# them the page keeps _Terminal above, one command at a time.
+
+def _ansi_colours() -> dict[str, QColor]:
+    """The 16 colours of a terminal, taken from C (read at paint time, so
+    both themes work): 'red' is the window's red, 'blue' its accent…
+    'white' and 'black' are the text and the page, so a program writing
+    white on default stays readable in the light theme."""
+    base = {"black": C.BORDER_B, "red": C.RED, "green": C.GREEN, "brown": C.ACC2,
+            "blue": C.PRI_DIM, "magenta": C.PURPLE, "cyan": C.PRI, "white": C.TEXT}
+    out = {k: qcol(v) for k, v in base.items()}
+    for k, v in base.items():
+        c = qcol(v)
+        out["bright" + k] = c.lighter(125) if c.lightness() < 160 else c.darker(115)
+    out["brightblack"] = qcol(C.TEXT_DIM)
+    out["brightwhite"] = qcol(C.WHITE)
+    return out
+
+
+# Keys a program in the terminal receives as escape sequences (xterm's).
+_TERM_KEYS = {
+    Qt.Key.Key_Return: "\r", Qt.Key.Key_Enter: "\r", Qt.Key.Key_Backspace: "\x7f",
+    Qt.Key.Key_Tab: "\t", Qt.Key.Key_Backtab: "\x1b[Z", Qt.Key.Key_Escape: "\x1b",
+    Qt.Key.Key_Insert: "\x1b[2~", Qt.Key.Key_Delete: "\x1b[3~",
+    Qt.Key.Key_PageUp: "\x1b[5~", Qt.Key.Key_PageDown: "\x1b[6~",
+    Qt.Key.Key_F1: "\x1bOP", Qt.Key.Key_F2: "\x1bOQ", Qt.Key.Key_F3: "\x1bOR",
+    Qt.Key.Key_F4: "\x1bOS", Qt.Key.Key_F5: "\x1b[15~", Qt.Key.Key_F6: "\x1b[17~",
+    Qt.Key.Key_F7: "\x1b[18~", Qt.Key.Key_F8: "\x1b[19~", Qt.Key.Key_F9: "\x1b[20~",
+    Qt.Key.Key_F10: "\x1b[21~", Qt.Key.Key_F11: "\x1b[23~", Qt.Key.Key_F12: "\x1b[24~",
+}
+_ARROWS = {Qt.Key.Key_Up: "A", Qt.Key.Key_Down: "B", Qt.Key.Key_Right: "C",
+           Qt.Key.Key_Left: "D", Qt.Key.Key_Home: "H", Qt.Key.Key_End: "F"}
+_DECCKM = 1 << 5            # pyte keeps private modes shifted by 5: ?1 = cursor keys
+_PASTE_MODE = 2004 << 5     # ?2004 = bracketed paste
+
+
+class _PtyView(QWidget):
+    """One tab of the terminal: a shell in a pseudo-terminal (api.Pty), its
+    screen kept by pyte and drawn here, cell by cell, in the colours of C.
+    Keys become what a terminal sends; the wheel goes back through the
+    lines that scrolled off (3 000 kept); Ctrl+Shift+C / V copy and paste."""
+
+    ended = pyqtSignal(int)
+    title_changed = pyqtSignal(str)
+    _came = pyqtSignal()
+
+    def __init__(self, cwd: str, folder: str, size: int = 9):
+        super().__init__()
+        import pyte
+        self._pyte = pyte
+        self.cwd, self.folder = cwd, folder
+        self.pty: api.Pty | None = None
+        self.code: int | None = None                  # its exit code, once ended
+        self.used = False                             # something was typed in it
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_InputMethodEnabled, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+        self.setCursor(Qt.CursorShape.IBeamCursor)
+        self.setMinimumSize(120, 60)
+        self.set_font_size(size)
+
+        view = self
+
+        class _Screen(pyte.HistoryScreen):
+            """pyte's screen, which answers the program's questions (where is
+            the cursor, what terminal is this) through the pseudo-terminal."""
+
+            def write_process_input(self, data: str) -> None:
+                if view.pty is not None:
+                    view.pty.write(data)
+
+            def select_graphic_rendition(self, *attrs, private: bool = False) -> None:
+                # ESC [ ? … m (xterm's key-mode queries, sent by vim) is not
+                # a colour: pyte 0.8 would raise on it.
+                if not private:
+                    super().select_graphic_rendition(*attrs)
+
+        self.screen = _Screen(80, 24, history=3000, ratio=0.5)
+        self.stream = pyte.Stream(self.screen)
+        self._buf: list[str] = []
+        self._lock = threading.Lock()
+        self.offset = 0                               # lines scrolled back
+        self._sel: tuple[tuple[int, int], tuple[int, int]] | None = None   # (line, col) ×2
+        self._title = ""
+        self._came.connect(self._drain, Qt.ConnectionType.QueuedConnection)
+
+    # ── The shell ──
+    def start(self) -> None:
+        cols, rows = self._grid()
+        self.screen.resize(rows, cols)
+        self.pty = api.Pty(self.cwd, self._take, self._exited, rows, cols, folder=self.folder)
+
+    def _take(self, text: str) -> None:              # from the pty's thread
+        with self._lock:
+            first = not self._buf
+            self._buf.append(text)
+        if first:
+            self._came.emit()
+
+    def _exited(self, code: int) -> None:
+        self.code = code
+        self.ended.emit(code)
+
+    def _drain(self) -> None:
+        with self._lock:
+            text = "".join(self._buf)
+            self._buf.clear()
+        if not text:
+            return
+        try:
+            self.stream.feed(text)
+        except Exception as e:
+            # A sequence pyte cannot take: its parser is spent, a new one
+            # goes on with what comes next (an error here would close Jarvis).
+            print(f"[Editor] terminal: sequence skipped ({e})")
+            self.stream = self._pyte.Stream(self.screen)
+        title = getattr(self.screen, "title", "") or ""
+        if title != self._title:
+            self._title = title
+            self.title_changed.emit(title)
+        self.update()
+
+    def write(self, text: str) -> None:
+        if self.pty is not None and self.code is None:
+            self.used = True
+            if self.offset:
+                self.offset = 0
+                self.update()
+            self.pty.write(text)
+
+    def busy(self) -> bool:
+        return self.pty is not None and self.code is None and self.pty.busy()
+
+    def close(self) -> None:
+        if self.pty is not None:
+            self.pty.close()
+
+    def clear(self) -> None:
+        """Lines gone back to the top: the history emptied, Ctrl+L to the shell."""
+        self.screen.history.top.clear()
+        self.screen.history.bottom.clear()
+        self.offset = 0
+        self.write("\x0c")
+
+    # ── Size ──
+    def set_font_size(self, size: int) -> None:
+        self._font = _mono(size)
+        self._bold = _mono(size)
+        self._bold.setBold(True)
+        fm = QFontMetricsF(self._font)
+        self._cw = fm.horizontalAdvance("M")
+        self._ch = float(int(fm.height() + 1.5))
+        self._ascent = fm.ascent()
+
+    def _grid(self) -> tuple[int, int]:
+        return (max(20, int((self.width() - 8) / self._cw)),
+                max(4, int((self.height() - 4) / self._ch)))
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        cols, rows = self._grid()
+        if (cols, rows) != (self.screen.columns, self.screen.lines):
+            self.screen.resize(rows, cols)
+            if self.pty is not None:
+                self.pty.resize(rows, cols)
+
+    # ── Drawing ──
+    def _lines(self) -> tuple[list, int]:
+        """The rows on view, and the number of the first among all lines
+        (history first, then the screen)."""
+        hist = list(self.screen.history.top)
+        rows = [self.screen.buffer[y] for y in range(self.screen.lines)]
+        first = max(0, len(hist) - self.offset)
+        return (hist + rows)[first:first + self.screen.lines], first
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        pal = _ansi_colours()
+        bg0, fg0 = qcol(C.INPUT), qcol(C.TEXT)
+        p.fillRect(self.rect(), bg0)
+        lines, first = self._lines()
+        cw, ch, x0, y0 = self._cw, self._ch, 4.0, 2.0
+        sel = self._sel_span()
+
+        def colour(name: str, default: QColor) -> QColor:
+            if name == "default":
+                return default
+            if name in pal:
+                return pal[name]
+            c = QColor("#" + name)
+            return c if c.isValid() else default
+
+        for y, line in enumerate(lines):
+            top = y0 + y * ch
+            x, cols = 0, self.screen.columns
+            while x < cols:
+                c = line[x]
+                start, run = x, [c.data or " "]
+                key = (c.fg, c.bg, c.bold, c.italics, c.underscore, c.reverse, c.strikethrough)
+                x += 1
+                while x < cols:
+                    n = line[x]
+                    if (n.fg, n.bg, n.bold, n.italics, n.underscore, n.reverse,
+                            n.strikethrough) != key:
+                        break
+                    run.append(n.data)                # "" after a wide character
+                    x += 1
+                fg, bg = colour(c.fg, fg0), colour(c.bg, bg0)
+                if c.reverse:
+                    fg, bg = bg, fg
+                rect = QRectF(x0 + start * cw, top, (x - start) * cw, ch)
+                if bg != bg0:
+                    p.fillRect(rect, bg)
+                text = "".join(run)
+                if text.strip():
+                    f = self._bold if c.bold else self._font
+                    f.setItalic(c.italics)
+                    f.setUnderline(c.underscore)
+                    f.setStrikeOut(c.strikethrough)
+                    p.setFont(f)
+                    p.setPen(fg)
+                    p.drawText(QPointF(rect.left(), top + self._ascent), text)
+            if sel is not None:                       # the selection, over the text
+                a, b = sel
+                n = first + y
+                if a[0] <= n <= b[0]:
+                    c1 = a[1] if n == a[0] else 0
+                    c2 = b[1] if n == b[0] else self.screen.columns
+                    p.fillRect(QRectF(x0 + c1 * cw, top, (c2 - c1) * cw, ch), qcol(C.PRI, 70))
+        cur = self.screen.cursor
+        if self.offset == 0 and not cur.hidden and self.code is None:
+            r = QRectF(x0 + cur.x * cw, y0 + cur.y * ch, cw, ch)
+            if self.hasFocus():
+                p.fillRect(r, qcol(C.PRI, 150))
+            else:
+                p.setPen(qcol(C.PRI, 180))
+                p.drawRect(r.adjusted(0.5, 0.5, -0.5, -0.5))
+        if self.offset:
+            p.setFont(_font(8))
+            p.setPen(qcol(C.ACC2))
+            p.drawText(self.rect().adjusted(0, 4, -12, 0),
+                       int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop),
+                       f"↑ {self.offset} lignes plus haut — une touche pour revenir")
+        if self.code is not None:
+            p.setFont(_font(8))
+            p.setPen(qcol(C.TEXT_DIM))
+            p.drawText(self.rect().adjusted(0, 0, -12, -6),
+                       int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom),
+                       f"terminé (code {self.code}) — ＋ ouvre un nouveau terminal")
+        p.end()
+
+    # ── Keys ──
+    def focusNextPrevChild(self, _next: bool) -> bool:
+        return False                                  # Tab belongs to the shell
+
+    def event(self, e) -> bool:
+        # The page's shortcuts (Ctrl+P, Ctrl+K, F5…) would take keys a shell
+        # needs: here the terminal has them, except Ctrl+J (show/hide it).
+        if e.type() == QEvent.Type.ShortcutOverride:
+            mods = e.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+            if not (e.key() == Qt.Key.Key_J and mods == Qt.KeyboardModifier.ControlModifier):
+                e.accept()
+                return True
+        return super().event(e)
+
+    def keyPressEvent(self, e) -> None:
+        mods = e.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+        ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
+        shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
+        alt = bool(mods & Qt.KeyboardModifier.AltModifier)
+        key = e.key()
+        if ctrl and shift and key == Qt.Key.Key_C:
+            self.copy()
+            return
+        if ctrl and shift and key == Qt.Key.Key_V:
+            self.paste()
+            return
+        if shift and key in (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown):
+            self._scroll((1 if key == Qt.Key.Key_PageUp else -1) * (self.screen.lines - 1))
+            return
+        if key in (Qt.Key.Key_Shift, Qt.Key.Key_Control, Qt.Key.Key_Alt, Qt.Key.Key_Meta,
+                   Qt.Key.Key_AltGr, Qt.Key.Key_CapsLock):
+            return
+        self._sel = None
+        if key in _ARROWS:
+            mod = 1 + (1 if shift else 0) + (2 if alt else 0) + (4 if ctrl else 0)
+            if mod > 1:
+                seq = f"\x1b[1;{mod}{_ARROWS[key]}"
+            elif _DECCKM in self.screen.mode:
+                seq = "\x1bO" + _ARROWS[key]
+            else:
+                seq = "\x1b[" + _ARROWS[key]
+            self.write(seq)
+            return
+        if key in _TERM_KEYS:
+            seq = _TERM_KEYS[key]
+            if key == Qt.Key.Key_Backspace and ctrl:
+                seq = "\x08"
+            self.write(("\x1b" if alt else "") + seq)
+            return
+        if ctrl and Qt.Key.Key_A <= key <= Qt.Key.Key_Z:
+            self.write(("\x1b" if alt else "") + chr(key - Qt.Key.Key_A + 1))
+            return
+        ctrl_keys = {Qt.Key.Key_Space: "\x00", Qt.Key.Key_BracketLeft: "\x1b",
+                     Qt.Key.Key_Backslash: "\x1c", Qt.Key.Key_BracketRight: "\x1d",
+                     Qt.Key.Key_Slash: "\x1f", Qt.Key.Key_Underscore: "\x1f"}
+        if ctrl and key in ctrl_keys:
+            self.write(ctrl_keys[key])
+            return
+        text = e.text()
+        if text:
+            self.write(("\x1b" if alt and not ctrl else "") + text)
+
+    def inputMethodEvent(self, e) -> None:
+        if e.commitString():
+            self.write(e.commitString())
+
+    # ── Mouse, copy, paste ──
+    def _cell(self, pos) -> tuple[int, int]:
+        lines, first = self._lines()
+        col = int((pos.x() - 4) / self._cw)
+        row = int((pos.y() - 2) / self._ch)
+        return (first + max(0, min(row, len(lines) - 1)),
+                max(0, min(col, self.screen.columns)))
+
+    def _sel_span(self):
+        if not self._sel or self._sel[0] == self._sel[1]:
+            return None
+        return tuple(sorted(self._sel))
+
+    def mousePressEvent(self, e) -> None:
+        self.setFocus()
+        if e.button() == Qt.MouseButton.LeftButton:
+            c = self._cell(e.position())
+            self._sel = (c, c)
+            self.update()
+        elif e.button() == Qt.MouseButton.MiddleButton:
+            self.paste(QApplication.clipboard().text(QApplication.clipboard().Mode.Selection))
+
+    def mouseMoveEvent(self, e) -> None:
+        if self._sel and e.buttons() & Qt.MouseButton.LeftButton:
+            self._sel = (self._sel[0], self._cell(e.position()))
+            self.update()
+
+    def mouseReleaseEvent(self, e) -> None:
+        span = self._sel_span()
+        if span:                                      # X11's selection, as terminals do
+            cb = QApplication.clipboard()
+            if cb.supportsSelection():
+                cb.setText(self._selected_text(span), cb.Mode.Selection)
+
+    def _selected_text(self, span) -> str:
+        hist = list(self.screen.history.top)
+        rows = hist + [self.screen.buffer[y] for y in range(self.screen.lines)]
+        (l1, c1), (l2, c2) = span
+        out = []
+        for n in range(l1, min(l2, len(rows) - 1) + 1):
+            a = c1 if n == l1 else 0
+            b = c2 if n == l2 else self.screen.columns
+            out.append("".join(rows[n][x].data for x in range(a, b)).rstrip())
+        return "\n".join(out)
+
+    def copy(self) -> None:
+        span = self._sel_span()
+        if span:
+            QApplication.clipboard().setText(self._selected_text(span))
+
+    def paste(self, text: str | None = None) -> None:
+        text = QApplication.clipboard().text() if text is None else text
+        if not text:
+            return
+        text = text.replace("\r\n", "\r").replace("\n", "\r")
+        if _PASTE_MODE in self.screen.mode:           # the shell knows it was pasted
+            text = f"\x1b[200~{text}\x1b[201~"
+        self.write(text)
+
+    def wheelEvent(self, e) -> None:
+        steps = e.angleDelta().y() / 120
+        self._scroll(int(round(steps * 3)))
+
+    def _scroll(self, lines: int) -> None:
+        most = len(self.screen.history.top)
+        new = max(0, min(most, self.offset + lines))
+        if new != self.offset:
+            self.offset = new
+            self.update()
+
+
+class _PtyTerminal(QFrame):
+    """Under the editor: real terminals in tabs (＋ opens one, ✕ closes it),
+    each a shell started in the open folder with the project's venv first —
+    never this app's. ▶ runs the file open in an idle terminal (a new one
+    when a program is running); INTERROMPRE sends Ctrl+C."""
+
+    closed = pyqtSignal()
+    run_file = pyqtSignal()
+
+    def __init__(self, history: list[str]):
+        super().__init__()
+        self.setObjectName("EdTerm")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"QFrame#EdTerm {{ background: {C.PANEL}; "
+                           f"border-top: 1px solid {C.BORDER}; }}")
+        self._history = history                       # the old terminal's, kept as it was
+        self.home = self.cwd = str(Path.home())
+        self._font_size = 9
+        self._counter = itertools.count(1)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 4, 10, 6)
+        lay.setSpacing(4)
+        head = QHBoxLayout()
+        head.setSpacing(6)
+        t = _caps(8, C.PRI, spacing=1.6)
+        t.setText("TERMINAL")
+        head.addWidget(t)
+        self.tabs = QTabBar()
+        self.tabs.setDocumentMode(True)
+        self.tabs.setExpanding(False)
+        self.tabs.setMovable(True)                    # each tab gets the editor's ✕ (new_tab)
+        self.tabs.setFont(_font(8))
+        self.tabs.setElideMode(Qt.TextElideMode.ElideRight)
+        self.tabs.setStyleSheet(f"""
+            QTabBar {{ background: transparent; border: none; }}
+            QTabBar::tab {{ background: transparent; color: {C.TEXT_DIM}; border: none;
+                border-bottom: 2px solid transparent; padding: 3px 4px 3px 8px;
+                max-width: 170px; }}
+            QTabBar::tab:selected {{ color: {C.WHITE}; border-bottom: 2px solid {C.PRI}; }}
+            QTabBar::tab:hover:!selected {{ color: {C.TEXT}; }}
+        """)
+        self.tabs.currentChanged.connect(self._tab_changed)
+        self.tabs.tabMoved.connect(self._tab_moved)
+        head.addWidget(self.tabs)
+        new = _icon_button("plus", "Nouveau terminal", 22)
+        new.clicked.connect(lambda: self.new_tab())
+        head.addWidget(new)
+        self.state = _shrinkable(_text_label(8, C.TEXT_DIM))
+        head.addWidget(self.state, 1)
+        self.run_btn = _small_button("▶  EXÉCUTER LE FICHIER", "Enregistrer et exécuter le fichier "
+                                     "ouvert (F5)", h=24)
+        self.run_btn.clicked.connect(self.run_file.emit)
+        self.stop_btn = _small_button("INTERROMPRE", "Envoyer Ctrl+C au programme qui tourne",
+                                      C.MUTED_C, h=24)
+        self.stop_btn.setStyleSheet(self.stop_btn.styleSheet() +    # grey while nothing runs
+                                    f"QPushButton:disabled {{ color: {C.TEXT_DIM}; }}")
+        self.stop_btn.clicked.connect(lambda: self._send("\x03"))
+        clear = _small_button("EFFACER", "Vider le terminal (l'historique de ses lignes)", h=24)
+        clear.clicked.connect(lambda: self.active() and self.active().clear())
+        close = _small_button("✕", "Masquer le terminal (Ctrl+J)", h=24)
+        close.clicked.connect(self.closed.emit)
+        for b in (self.run_btn, self.stop_btn, clear, close):
+            head.addWidget(b)
+        lay.addLayout(head)
+        self.stack = QStackedWidget()
+        self.stack.setStyleSheet(f"QStackedWidget {{ background: {C.INPUT}; "
+                                 f"border: 1px solid {C.BORDER}; border-radius: 4px; }}")
+        lay.addWidget(self.stack, 1)
+        self.views: list[_PtyView] = []
+        self._timer = QTimer(self)                    # the INTERROMPRE button follows the shell
+        self._timer.setInterval(700)
+        self._timer.timeout.connect(self._refresh)
+        self._timer.start()
+        self.note("Ctrl+Shift+C / V : copier, coller. Maj+Page↑ : les lignes plus haut.")
+
+    # ── Tabs ──
+    def active(self) -> _PtyView | None:
+        w = self.stack.currentWidget()
+        return w if isinstance(w, _PtyView) else None
+
+    def new_tab(self, cwd: str = "") -> _PtyView | None:
+        view = _PtyView(cwd or self.cwd or self.home, self.home or cwd, self._font_size)
+        self.views.append(view)
+        self.stack.addWidget(view)
+        n = next(self._counter)
+        name = Path(api.shell_argv()[0]).stem
+        i = self.tabs.addTab(f"{name} {n}")
+        self.tabs.setTabData(i, id(view))
+        btn = _TabClose()
+        btn.setToolTip("Fermer ce terminal")
+        btn.clicked.connect(lambda _c=False, v=view: self.close_tab(self._index_of(v)))
+        self.tabs.setTabButton(i, QTabBar.ButtonPosition.RightSide, btn)
+        view.title_changed.connect(lambda t, v=view: self._retitle(v, t))
+        view.ended.connect(lambda _c, v=view: self._retitle(v, "terminé"))
+        self.tabs.setCurrentIndex(i)
+        self.stack.setCurrentWidget(view)
+        try:
+            view.start()
+        except api.EditorError as e:
+            self.note(str(e), C.RED)
+        view.setFocus()
+        return view
+
+    def _index_of(self, view: _PtyView) -> int:
+        for i in range(self.tabs.count()):
+            if self.tabs.tabData(i) == id(view):
+                return i
+        return -1
+
+    def _retitle(self, view: _PtyView, title: str) -> None:
+        i = self._index_of(view)
+        if i >= 0:
+            # A shell names its window "user@machine: /the/folder": the tab
+            # keeps the folder's last part; the whole title is the tooltip.
+            short = title.split(": ", 1)[-1].rstrip("/\\") if "@" in title.split(":")[0] else title
+            short = re.split(r"[/\\]", short)[-1] or short
+            base = self.tabs.tabText(i).split(" — ")[0]
+            self.tabs.setTabText(i, f"{base} — {short}" if short else base)
+            self.tabs.setTabToolTip(i, title)
+
+    def _tab_changed(self, i: int) -> None:
+        ident = self.tabs.tabData(i) if i >= 0 else None
+        for v in self.views:
+            if id(v) == ident:
+                self.stack.setCurrentWidget(v)
+                v.setFocus()
+        self._refresh()
+
+    def _tab_moved(self, *_a) -> None:
+        self._tab_changed(self.tabs.currentIndex())
+
+    def close_tab(self, i: int) -> None:
+        if i < 0:
+            return
+        ident = self.tabs.tabData(i)
+        view = next((v for v in self.views if id(v) == ident), None)
+        self.tabs.removeTab(i)
+        if view is not None:
+            view.close()
+            self.views.remove(view)
+            self.stack.removeWidget(view)
+            view.deleteLater()
+        if not self.views and self.isVisible():
+            self.new_tab()
+
+    def showEvent(self, e) -> None:
+        super().showEvent(e)
+        if not self.views:                            # the first shell, when first seen
+            QTimer.singleShot(0, lambda: self.views or self.new_tab())
+
+    def _refresh(self) -> None:
+        v = self.active()
+        # Windows does not say whether a program runs: the button stays on
+        # while the shell lives (Ctrl+C at an idle prompt does no harm).
+        self.stop_btn.setEnabled(bool(v and (v.busy() or (sys.platform == "win32"
+                                                          and v.code is None))))
+
+    def _send(self, text: str) -> None:
+        v = self.active()
+        if v is not None:
+            v.write(text)
+            v.setFocus()
+
+    def _idle_view(self, cwd: str) -> _PtyView | None:
+        """The terminal on view when its shell waits at the prompt (or is
+        still starting: what is typed waits for it), else a new one."""
+        v = self.active()
+        if v is not None and v.code is None and (not v.used or not v.busy()):
+            return v
+        return self.new_tab(cwd)
+
+    # ── What the page asks ──
+    def set_cwd(self, path: str) -> None:
+        """A new folder is open: the terminals waiting at their prompt start
+        again there, with its venv; one running a program is left alone.
+        A shell nobody typed in yet starts again too: while it reads its
+        .bashrc it looks busy."""
+        self.cwd = self.home = path
+        for v in list(self.views):
+            if v.folder == path:                      # already started for this folder
+                continue
+            if v.code is not None or not v.used or not v.busy():
+                i = self._index_of(v)
+                if i >= 0:
+                    self.close_tab(i)
+        if not self.views and self.isVisible():
+            self.new_tab(path)
+
+    def open_here(self, path: str) -> None:
+        self.new_tab(path)
+
+    def _line(self, args: list[str], cwd: str) -> str:
+        if sys.platform == "win32":
+            def q(a: str) -> str:                     # PowerShell: '' inside '…'
+                return "'" + a.replace("'", "''") + "'"
+            return f"Set-Location -LiteralPath {q(cwd)}; & {' '.join(q(a) for a in args)}"
+        return f"cd -- {shlex.quote(cwd)} && {shlex.join(args)}"
+
+    def start(self, args: list[str], cwd: str, shown: str) -> bool:
+        v = self._idle_view(cwd)
+        if v is None:
+            return False
+        v.write(self._line(args, cwd) + "\r")
+        self.note(f"▶ {shown}", C.PRI)
+        return True
+
+    def type_command(self, line: str, run: bool = True) -> None:
+        """Type a command line in an idle shell; with run=False it waits
+        there for Entrée, so the developer reads it first."""
+        v = self._idle_view(self.home)
+        if v is not None:
+            v.write(line + ("\r" if run else ""))
+            v.setFocus()
+
+    def note(self, text: str, colour: str = "") -> None:
+        self.state.setText(text)
+        self.state.setToolTip(text)
+        self.state.setStyleSheet(f"color: {colour or C.TEXT_DIM}; background: transparent;")
+
+    def busy(self) -> bool:
+        return any(v.busy() for v in self.views)
+
+    def stop(self) -> None:
+        for v in self.views:
+            v.close()
+
+    def saved_history(self) -> list[str]:
+        return self._history
+
+    def focus_input(self) -> None:
+        v = self.active() or (self.new_tab() if self.isVisible() else None)
+        if v is not None:
+            v.setFocus()
+
+
+# ── Problems: the diagnostics of the open files (idea #34) ───────────────────
+
+class _Problems(QFrame):
+    """PROBLÈMES, under the code: every problem of the open files, errors
+    first; a click opens the line. Says who checks the file on view, and
+    offers to install a language server when there is none."""
+
+    picked = pyqtSignal(str, int, int)        # path, line (1-based), column
+    install = pyqtSignal(str)                  # the command to type in the terminal
+    closed = pyqtSignal()
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("EdProblems")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"QFrame#EdProblems {{ background: {C.PANEL}; "
+                           f"border-top: 1px solid {C.BORDER}; }}")
+        self.setFixedHeight(170)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 4, 10, 6)
+        lay.setSpacing(4)
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        t = _caps(8, C.PRI, spacing=1.6)
+        t.setText("PROBLÈMES")
+        head.addWidget(t)
+        self.who = _shrinkable(_text_label(8, C.TEXT_DIM))
+        head.addWidget(self.who, 1)
+        self.install_btn = _small_button("INSTALLER", "", h=22)
+        self.install_btn.clicked.connect(lambda: self.install.emit(self._command))
+        self.install_btn.hide()
+        head.addWidget(self.install_btn)
+        close = _small_button("✕", "Masquer les problèmes", h=22)
+        close.clicked.connect(self.closed.emit)
+        head.addWidget(close)
+        lay.addLayout(head)
+        self.list = QListWidget()
+        self.list.setFont(_font(8))
+        self.list.setFrameShape(QFrame.Shape.NoFrame)
+        self.list.setStyleSheet(f"QListWidget {{ background: {C.INPUT}; color: {C.TEXT}; "
+                                f"border: 1px solid {C.BORDER}; border-radius: 4px; }}"
+                                f"QListWidget::item {{ padding: 2px 4px; }}"
+                                f"QListWidget::item:selected {{ background: {C.PRI_GHO}; "
+                                f"color: {C.WHITE}; }}" + _scroll_css())
+        self.list.itemActivated.connect(self._go)
+        self.list.itemClicked.connect(self._go)
+        lay.addWidget(self.list, 1)
+        self._command = ""
+
+    def fill(self, diags: dict[str, list], rel) -> None:
+        self.list.clear()
+        order = {"error": 0, "warning": 1, "info": 2}
+        rows = sorted(((p, d) for p, ds in diags.items() for d in ds),
+                      key=lambda pd: (order.get(pd[1].severity, 3), pd[0], pd[1].line, pd[1].col))
+        for path, d in rows[:500]:
+            glyph, colour = {"error": ("✕", C.RED), "warning": ("⚠", C.ACC2)}.get(
+                d.severity, ("ℹ", C.PRI))
+            item = QListWidgetItem(f"{glyph}  {d.message}    {rel(path)}:{d.line + 1}:{d.col + 1}"
+                                   + (f"  · {d.source}" if d.source else ""))
+            item.setForeground(qcol(colour if d.severity == "error" else C.TEXT))
+            item.setToolTip(d.message)
+            item.setData(Qt.ItemDataRole.UserRole, (path, d.line + 1, d.col))
+            self.list.addItem(item)
+        if not rows:
+            item = QListWidgetItem("Aucun problème dans les fichiers ouverts.")
+            item.setForeground(qcol(C.TEXT_DIM))
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+            self.list.addItem(item)
+
+    def set_checker(self, text: str, install: tuple[str, str] | None) -> None:
+        """Who checks the file on view; an INSTALLER button when a language
+        server would do better (the command goes to the terminal)."""
+        self.who.setText(text)
+        self.who.setToolTip(text)
+        name, command = install or ("", "")
+        self._command = command
+        self.install_btn.setVisible(bool(command))
+        if command:
+            self.install_btn.setText(f"INSTALLER {name.upper()}")
+            self.install_btn.setToolTip(f"Tape dans le terminal : {command}\n(dans tes outils "
+                                        f"ou le projet, jamais dans Jarvis)")
+
+    def _go(self, item: QListWidgetItem) -> None:
+        data = item.data(Qt.ItemDataRole.UserRole)
+        if data:
+            self.picked.emit(*data)
+
 
 # ── Claude ───────────────────────────────────────────────────────────────────
 
@@ -2277,10 +3089,13 @@ class EditorPage(QWidget):
     wide_changed = pyqtSignal(bool)      # the conversation column gives its room, or not
     _searched = pyqtSignal(int, object)
     _listed = pyqtSignal(str, object)
+    _diag_sig = pyqtSignal(str, object)  # lsp.Manager → the Qt thread: (path, [Diag])
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._state = api.load_state()
+        self._diags: dict[str, list] = {}   # path → its problems (#34)
+        self._lsp = lsp.Manager(self._diag_sig.emit)
         self.folder = ""
         self._docs: list[_Doc] = []
         self._ids = itertools.count(1)
@@ -2309,7 +3124,10 @@ class EditorPage(QWidget):
         self._centre.setHandleWidth(1)
         self._centre.setStyleSheet(self._main.styleSheet())
         self._centre.addWidget(self._build_editor())
-        self._term = _Terminal(list(self._state.get("history") or []))
+        # A real terminal when ptyprocess (pywinpty) and pyte are installed;
+        # else the terminal of one command at a time.
+        term = _PtyTerminal if api.pty_available() else _Terminal
+        self._term = term(list(self._state.get("history") or []))
         self._term.closed.connect(lambda: self._show_panel("terminal", False))
         self._term.run_file.connect(self.run_current)
         self._centre.addWidget(self._term)
@@ -2334,6 +3152,7 @@ class EditorPage(QWidget):
 
         self._searched.connect(self._on_searched)
         self._listed.connect(self._on_listed)
+        self._diag_sig.connect(self._on_diags)
         self._build_shortcuts()
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(2000)
@@ -2427,11 +3246,13 @@ class EditorPage(QWidget):
         head.setSpacing(2)
         self._files_tab = _icon_button("files", "Explorateur (Ctrl+Maj+E)")
         self._search_tab = _icon_button("search", "Rechercher dans le dossier (Ctrl+Maj+F)")
-        for b in (self._files_tab, self._search_tab):
+        self._git_tab = _icon_button("branch", "Git : branches, graphe, commits (Ctrl+Maj+G)")
+        for b in (self._files_tab, self._search_tab, self._git_tab):
             b.setCheckable(True)
             head.addWidget(b)
         self._files_tab.clicked.connect(lambda: self._side_page(0))
         self._search_tab.clicked.connect(lambda: self._side_page(1))
+        self._git_tab.clicked.connect(lambda: self._side_page(2))
         self._side_title = _shrinkable(_caps(8, C.TEXT, spacing=1.4))
         head.addSpacing(4)
         head.addWidget(self._side_title, 1)
@@ -2588,6 +3409,10 @@ class EditorPage(QWidget):
             QTabBar QToolButton {{ background: {C.DARK}; border: none; color: {C.TEXT}; }}
         """)
         self._tabs.currentChanged.connect(self._tab_changed)
+        # In GIT mode, a click on the file already current brings its code back.
+        self._tabs.tabBarClicked.connect(
+            lambda i: self._tab_changed(i) if (i == self._tabs.currentIndex() and getattr(
+                self, "_git", None) is not None and self._stack.currentWidget() is self._git) else None)
         self._tabs.tabBarDoubleClicked.connect(lambda i: self.new_file() if i < 0 else None)
         bl.addWidget(self._tabs)
         bl.addStretch()
@@ -2609,6 +3434,12 @@ class EditorPage(QWidget):
         self._welcome = self._build_welcome()
         self._stack.addWidget(self._welcome)
         lay.addWidget(self._stack, 1)
+        self._problems = _Problems()
+        self._problems.picked.connect(lambda path, line, col: self.open_path(path, line, col))
+        self._problems.install.connect(self._install_server)
+        self._problems.closed.connect(self._problems.hide)
+        self._problems.hide()
+        lay.addWidget(self._problems)
         lay.addWidget(self._build_status())
         return col
 
@@ -2698,6 +3529,15 @@ class EditorPage(QWidget):
         lay = QHBoxLayout(w)
         lay.setContentsMargins(10, 0, 10, 0)
         lay.setSpacing(14)
+        # The problems of the open files: a click shows or hides PROBLÈMES.
+        self._st_problems = QPushButton()
+        self._st_problems.setFont(_font(8))
+        self._st_problems.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._st_problems.setToolTip("Les problèmes des fichiers ouverts (PROBLÈMES)")
+        self._st_problems.clicked.connect(
+            lambda: self._problems.setVisible(self._problems.isHidden()))
+        self._st_problems.hide()
+        lay.addWidget(self._st_problems)
         self._st_left = _shrinkable(_text_label(8, C.TEXT_DIM))
         lay.addWidget(self._st_left, 1)
         self._st = {}
@@ -2721,6 +3561,7 @@ class EditorPage(QWidget):
         sc("Ctrl+P", self.quick_open)
         sc("Ctrl+Shift+F", self._open_search)
         sc("Ctrl+Shift+E", lambda: (self._show_panel("explorer", True), self._side_page(0)))
+        sc("Ctrl+Shift+G", lambda: (self._show_panel("explorer", True), self._side_page(2)))
         sc("Ctrl+B", lambda: self._show_panel("explorer", self._side.isHidden()))
         sc("Ctrl+J", lambda: self._show_panel("terminal", self._term.isHidden()))
         sc("Ctrl+`", self._focus_terminal)
@@ -2749,14 +3590,39 @@ class EditorPage(QWidget):
             self._save_soon()
 
     def _side_page(self, i: int) -> None:
+        """0 the explorer, 1 the search, 2 Git (its refs here, its graph in
+        the centre, in place of the code — a file tab brings the code back)."""
+        if i == 2:
+            self._ensure_git()
         self._side_stack.setCurrentIndex(i)
         self._files_tab.setChecked(i == 0)
         self._search_tab.setChecked(i == 1)
+        self._git_tab.setChecked(i == 2)
         self._tree_tools.setVisible(i == 0 and bool(self.folder))
-        self._side_title.setText("EXPLORATEUR" if i == 0 else "RECHERCHE")
+        self._side_title.setText(("EXPLORATEUR", "RECHERCHE", "GIT")[i])
         if i == 0 and self.folder:
             self._side_title.setText(Path(self.folder).name.upper())
         self._side_title.setToolTip(self.folder)
+        git = getattr(self, "_git", None)
+        if i == 2:
+            self._stack.setCurrentWidget(git)
+            self._find.hide()
+        elif git is not None and self._stack.currentWidget() is git:
+            self._tab_changed(self._tabs.currentIndex())
+
+    def _ensure_git(self) -> None:
+        """The GIT mode, made the first time it opens (ui_git.py)."""
+        if getattr(self, "_git", None) is not None:
+            return
+        import ui_git
+        self._git = ui_git.GitView(self)
+        self._side_stack.addWidget(self._git.side)          # index 2
+        self._stack.addWidget(self._git)
+        self._git.set_folder(self.folder)
+
+    def _git_shown(self) -> bool:
+        git = getattr(self, "_git", None)
+        return git is not None and self._side_stack.currentWidget() is git.side
 
     def _set_wide(self, on: bool) -> None:
         self.wide = bool(on)
@@ -2785,7 +3651,7 @@ class EditorPage(QWidget):
                         "terminal": not self._term.isHidden(),
                         "claude": not self._claude.isHidden()}
         st["sizes"] = {"main": self._main.sizes(), "centre": self._centre.sizes()}
-        st["history"] = self._term.field.history[-60:]
+        st["history"] = self._term.saved_history()[-60:]
         api.save_state(st)
 
     def _restore(self) -> None:
@@ -2837,6 +3703,7 @@ class EditorPage(QWidget):
         api.save_unsaved(bufs)
         self._save_state()
         self._term.stop()
+        self._lsp.close_all()
         self._claude.stop()
 
     def showEvent(self, e) -> None:
@@ -2879,6 +3746,16 @@ class EditorPage(QWidget):
         self._path_lbl.setText(path)
         self._path_lbl.setToolTip(path)
         self._term.set_cwd(path)
+        if getattr(self, "_git", None) is not None:
+            self._git.set_folder(path)
+        # The language servers of the old folder stop; the open files are
+        # checked again from this one.
+        self._lsp.set_root(path)
+        self._diags.clear()
+        for d in self._docs:
+            d.checked = ""
+            self._lsp_open(d)
+        self._refresh_problems()
         recent = [path] + [p for p in (self._state.get("recent") or []) if p != path]
         self._state["recent"] = recent[:10]
         self._files_cache = None
@@ -2972,8 +3849,8 @@ class EditorPage(QWidget):
                        lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(
                            path if is_dir else os.path.dirname(path))))
         menu.addAction("Terminal dans ce dossier",
-                       lambda: (self._term.set_cwd(path if is_dir else os.path.dirname(path)),
-                                self._show_panel("terminal", True)))
+                       lambda: (self._show_panel("terminal", True),
+                                self._term.open_here(path if is_dir else os.path.dirname(path))))
         menu.exec(self._tree.viewport().mapToGlobal(pos))
 
     def eventFilter(self, obj, e) -> bool:
@@ -3258,7 +4135,10 @@ class EditorPage(QWidget):
 
     def _tab_changed(self, i: int) -> None:
         doc = self.current_doc()
-        if doc is None:
+        if doc is None and self._git_shown():
+            self._stack.setCurrentWidget(self._git)          # the last tab closed in GIT mode
+            self._find.hide()
+        elif doc is None:
             self._stack.setCurrentWidget(self._welcome)
             self._fill_welcome_recent()
             self._find.hide()
@@ -3276,7 +4156,16 @@ class EditorPage(QWidget):
             self._banner.show()
         if doc is not None and doc.conflict and self._banner.doc is not doc:
             self._ask_conflict(doc)
+        if doc is not None and doc.checked and self._lsp.checker(doc.checked) in ("quick", ""):
+            # A language server installed since (INSTALLER): it takes over.
+            # One that failed is tried again only with the folder reopened.
+            found = lsp.find_server(doc.lang, self.folder)
+            if found and found[0] not in self._lsp.failures:
+                self._lsp.close(doc.checked)
+                doc.checked = ""
+                self._lsp_open(doc)
         self.update_status()
+        self._refresh_problems()
         self._claude.update_context()
         self._save_soon()
 
@@ -3290,6 +4179,12 @@ class EditorPage(QWidget):
         v.cycle_asked.connect(self._cycle)
         v.claude_asked.connect(self.ask_claude)
         v.textChanged.connect(lambda: self._find_timer.start() if not self._find.isHidden() else None)
+        # The text goes to the diagnostics once typing pauses.
+        timer = QTimer(v)
+        timer.setSingleShot(True)
+        timer.setInterval(350)
+        timer.timeout.connect(lambda d=doc: self._lsp_changed(d))
+        v.textChanged.connect(timer.start)
 
     def _make_view(self, lang: str, text: str) -> _CodeView:
         v = _CodeView(lang, api.detect_indent(text, lang), self._font_size,
@@ -3326,6 +4221,7 @@ class EditorPage(QWidget):
                                                                loaded.mtime, lang)
                 self._wire(doc)
             self._add_tab(doc)
+            self._lsp_open(doc)
         else:
             self._select(doc)
         if line:
@@ -3366,6 +4262,10 @@ class EditorPage(QWidget):
         i = self._tab_index(doc)
         if self._banner.doc is doc:
             self._banner.done()
+        if doc.checked:
+            self._lsp.close(doc.checked)
+            self._diags.pop(doc.checked, None)
+            doc.checked = ""
         if doc in self._docs:
             self._docs.remove(doc)
         if i >= 0:
@@ -3420,6 +4320,11 @@ class EditorPage(QWidget):
         if lang != doc.lang:
             doc.lang = lang
             doc.view.set_language(lang)
+        if doc.checked:                               # checked again under its new name
+            self._lsp.close(doc.checked)
+            self._diags.pop(doc.checked, None)
+            doc.checked = ""
+        self._lsp_open(doc)
         return self._save(doc)
 
     def save_all_in(self, folder: str) -> list[str]:
@@ -3533,7 +4438,7 @@ class EditorPage(QWidget):
 
     def _focus_terminal(self) -> None:
         self._show_panel("terminal", True)
-        self._term.field.setFocus()
+        self._term.focus_input()
 
     # ── Find in the file ──
     def _find_open(self, replace: bool) -> None:
@@ -3742,6 +4647,81 @@ class EditorPage(QWidget):
         st["eol"].setText("CRLF" if doc.eol == "\r\n" else "LF")
         st["lang"].setText(api.label(doc.lang))
         self._status_left()
+
+    # ── Diagnostics (idea #34): actions/lsp.py checks, PROBLÈMES shows ──
+    def _lsp_open(self, doc: _Doc) -> None:
+        """Hand a saved text file to its checker (a language server, or the
+        quick Python check). Untitled files are not checked."""
+        if doc.view is None or not doc.path or doc.checked or doc.lang not in lsp.SERVERS:
+            return
+        doc.checked = doc.path
+        self._lsp.open(doc.path, doc.lang, doc.view.toPlainText())
+        self._refresh_problems()
+
+    def _lsp_changed(self, doc: _Doc) -> None:
+        if doc.checked and doc.view is not None and doc in self._docs:
+            self._lsp.change(doc.checked, doc.view.toPlainText())
+
+    def _on_diags(self, path: str, diags: list) -> None:
+        """A checker's answer for one file. A server may give the path in
+        another spelling (symlink, case on Windows): it is matched."""
+        key = os.path.normcase(os.path.realpath(path))
+        for doc in self._docs:
+            if doc.checked and os.path.normcase(os.path.realpath(doc.checked)) == key:
+                if diags:
+                    self._diags[doc.checked] = list(diags)
+                else:
+                    self._diags.pop(doc.checked, None)
+                if doc.view is not None:
+                    doc.view.set_diagnostics(list(diags))
+                break
+        else:
+            self._diags.pop(path, None)
+        self._refresh_problems()
+
+    def _refresh_problems(self) -> None:
+        """The counter in the status bar, the PROBLÈMES list, and who checks
+        the file on view."""
+        if not hasattr(self, "_st_problems"):
+            return
+        every = [d for ds in self._diags.values() for d in ds]
+        errors = sum(d.severity == "error" for d in every)
+        warnings = len(every) - errors
+        checked = any(d.checked for d in self._docs)
+        self._st_problems.setVisible(checked or bool(every))
+        self._st_problems.setText(f"✕ {errors}   ⚠ {warnings}")
+        colour = C.RED if errors else (C.ACC2 if warnings else C.TEXT_DIM)
+        self._st_problems.setStyleSheet(f"QPushButton {{ color: {colour}; background: transparent; "
+                                        f"border: none; padding: 0 4px; }}"
+                                        f"QPushButton:hover {{ color: {C.WHITE}; }}")
+        self._problems.fill(self._diags, lambda p: self.rel(p) if self.folder else p)
+        doc = self.current_doc()
+        if doc is None or not doc.checked:
+            self._problems.set_checker("", None)
+            return
+        who = self._lsp.checker(doc.checked)
+        if who and who != "quick":
+            self._problems.set_checker(f"{doc.title} : vérifié par {who}", None)
+            return
+        # A server that failed (no TypeScript for it, a crash): why, first.
+        why = self._lsp.note(doc.checked, doc.lang)
+        if who == "quick":
+            text = (f"{doc.title} : vérification de base (syntaxe, noms inconnus) — "
+                    f"un serveur de langage verrait aussi les types")
+        else:
+            text = f"{doc.title} : pas de serveur de langage pour {api.label(doc.lang)}"
+        self._problems.set_checker(f"{why} · {text}" if why else text,
+                                   lsp.install_hint(doc.lang, self.folder))
+
+    def _install_server(self, command: str) -> None:
+        """INSTALLER: the command is typed in the terminal, not run; the
+        developer reads it and presses Entrée. Then the next tab change
+        hands the files to the new server (see _tab_changed)."""
+        if not command:
+            return
+        self._show_panel("terminal", True)
+        self._term.type_command(command, run=False)
+        self.toast("Commande prête dans le terminal : vérifie-la, puis Entrée.", C.PRI)
 
     # ── For Claude ──
     def focus(self, with_text: bool = True) -> api.Focus | None:

@@ -936,6 +936,140 @@ class Run:
                 pass
 
 
+# ── A real terminal: a shell in a pseudo-terminal (idea #34) ─────────────────
+#
+# ptyprocess (ISC) on Linux and macOS, pywinpty (MIT) on Windows give the
+# shell a terminal of its own, so interactive programs work (python, npm
+# init, git commit without -m, ssh). What it prints, escape codes included,
+# goes to on_output; the page draws it with pyte (ui_editor._PtyView).
+
+def pty_available() -> bool:
+    """Can the editor have a real terminal here (the packages installed)?"""
+    try:
+        import pyte  # noqa: F401
+        if sys.platform == "win32":
+            import winpty  # noqa: F401
+        else:
+            import ptyprocess  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def shell_argv() -> list[str]:
+    """The user's shell: $SHELL (bash when unset), PowerShell on Windows."""
+    if sys.platform == "win32":
+        exe = shutil.which("pwsh") or shutil.which("powershell") or "powershell.exe"
+        return [exe, "-NoLogo"]
+    shell = os.environ.get("SHELL") or shutil.which("bash") or "/bin/sh"
+    return [shell, "-i"]
+
+
+def pty_env(folder: str | Path) -> dict:
+    """run_env() for a terminal that shows colours: the project's venv first,
+    never this app's (project_path)."""
+    env = run_env(folder)
+    env.pop("NO_COLOR", None)
+    env.update(TERM="xterm-256color", COLORTERM="truecolor")
+    # A parent that runs git without a person (Claude Code sets GIT_EDITOR=true)
+    # would make `git commit` without -m commit nothing here.
+    for k in ("GIT_EDITOR", "EDITOR", "VISUAL"):
+        if env.get(k, "").strip() in ("true", ":"):
+            env.pop(k)
+    return env
+
+
+class Pty:
+    """A shell in a pseudo-terminal. on_output(text) from a thread as it
+    prints; on_exit(code) once it ended. write() what is typed, resize()
+    when the view changes size."""
+
+    def __init__(self, cwd: str | Path, on_output: Callable[[str], None],
+                 on_exit: Callable[[int], None], rows: int = 24, cols: int = 80,
+                 argv: list[str] | None = None, folder: str | Path | None = None):
+        """cwd: where the shell starts; folder: the project whose venv it
+        uses (the open folder: a shell opened in a sub-folder keeps it)."""
+        self.on_output, self.on_exit = on_output, on_exit
+        self.argv = argv or shell_argv()
+        env = pty_env(folder or cwd)
+        try:
+            if sys.platform == "win32":
+                from winpty import PtyProcess
+                self.proc = PtyProcess.spawn(self.argv, cwd=str(cwd), env=env,
+                                             dimensions=(rows, cols))
+            else:
+                from ptyprocess import PtyProcess
+                self.proc = PtyProcess.spawn(self.argv, cwd=str(cwd), env=env,
+                                             dimensions=(rows, cols))
+        except Exception as e:                          # noqa: BLE001 — said, never fatal
+            raise EditorError(f"impossible de lancer « {self.argv[0]} » : {e}")
+        threading.Thread(target=self._pump, daemon=True, name="editor-pty").start()
+
+    def _pump(self) -> None:
+        dec = codecs.getincrementaldecoder("utf-8")("replace")
+        while True:
+            try:
+                chunk = self.proc.read(65536)
+            except (EOFError, OSError):
+                break
+            text = chunk if isinstance(chunk, str) else dec.decode(chunk)
+            if text:
+                try:
+                    self.on_output(text)
+                except Exception:
+                    pass
+        code = -1
+        try:
+            self.proc.wait() if sys.platform != "win32" else None
+            code = self.proc.exitstatus if self.proc.exitstatus is not None else -1
+        except Exception:
+            pass
+        try:
+            self.on_exit(code)
+        except Exception:
+            pass
+
+    @property
+    def alive(self) -> bool:
+        try:
+            return self.proc.isalive()
+        except Exception:
+            return False
+
+    def busy(self) -> bool:
+        """Is a program running in the shell (rather than the shell waiting
+        at its prompt)? The terminal's foreground process group tells, on
+        Linux and macOS; on Windows it is not known (False)."""
+        if sys.platform == "win32" or not self.alive:
+            return False
+        try:
+            return os.tcgetpgrp(self.proc.fd) != self.proc.pid
+        except OSError:
+            return False
+
+    def write(self, text: str) -> None:
+        try:
+            self.proc.write(text if sys.platform == "win32" else text.encode("utf-8"))
+        except (OSError, EOFError, ValueError):
+            pass
+
+    def resize(self, rows: int, cols: int) -> None:
+        try:
+            self.proc.setwinsize(max(2, rows), max(10, cols))
+        except Exception:
+            pass
+
+    def close(self) -> None:
+        """The shell and what runs in it, ended (the tab closed, the app quits)."""
+        try:
+            if sys.platform == "win32":
+                self.proc.terminate(True)
+            else:
+                self.proc.terminate(force=True)
+        except Exception:
+            pass
+
+
 # ── The voice tool ───────────────────────────────────────────────────────────
 
 def editor_tool(parameters: dict, player=None) -> str:

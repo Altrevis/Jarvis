@@ -20,7 +20,23 @@
       "author": "Indian Type Foundry (github.com/itfoundry/rajdhani)",
       "licence": "OFL-1.1",
       "notice": "config/fonts/OFL-Rajdhani.txt"
+    },
+    {
+      "path": "config/geo/coast.json",
+      "source": "https://github.com/nvkelso/natural-earth-vector/blob/master/geojson/ne_110m_coastline.geojson",
+      "author": "Natural Earth (naturalearthdata.com) — simplified by config/geo/build_geo.py",
+      "licence": "Public domain",
+      "notice": "https://www.naturalearthdata.com/about/terms-of-use/ — « Made with Natural Earth »"
+    },
+    {
+      "path": "config/geo/places.json",
+      "source": "https://github.com/nvkelso/natural-earth-vector/blob/master/geojson/ne_10m_populated_places.geojson",
+      "author": "Natural Earth (naturalearthdata.com) — towns of 50 000 inhabitants or more, by config/geo/build_geo.py",
+      "licence": "Public domain",
+      "notice": "https://www.naturalearthdata.com/about/terms-of-use/ — « Made with Natural Earth »"
     }
   ],
-  "dependencies": {}
+  "dependencies": {
+    "pyte": "LGPL-3.0 — the ÉDITEUR's terminal screen (ui_editor.py, idea #34). Used unmodified, installed by pip as a separate library the user can replace with any compatible version; Jarvis's own code keeps its licence. Its dependency wcwidth is MIT; ptyprocess (ISC) and pywinpty (MIT) are permissive."
+  }
 }

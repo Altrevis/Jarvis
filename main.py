@@ -68,6 +68,7 @@ from memory.memory_manager import (
     save_session_summary, pop_last_session,
     search_memory, set_trim_notifier, file_category,
 )
+from memory import my_data
 
 # The file-backed tools (open_app, web_search, browser_control, …) are no longer
 # imported or declared here — they self-describe via a TOOL dict in their own
@@ -91,6 +92,7 @@ from core                     import gemini as _gemini
 from core                      import vision
 from core.plugin_loader        import discover_plugins
 from core                      import undo as undo_stack
+from core                      import journal
 from core                      import confirm as confirm_gate
 from core                      import audio_devices
 from core                      import usage
@@ -629,6 +631,10 @@ class JarvisLive:
         self._is_speaking         = False
         self._speaking_lock       = threading.Lock()
         self._phone_active        = False   # True while phone mic is streaming; pauses PC mic
+        # Who asked for what the model is doing now — the JOURNAL page (#50)
+        # shows it on every tool call: voice, typed, phone or ui (a message the
+        # window sends by itself: a file dropped, a quiz finished).
+        self._turn_source         = "voice"
         self._pending_vision       = None    # (img_bytes, mime_type, question, angle) to inject after tool response
         self._vision_cam_active    = False   # True if camera was opened for vision → auto-close after response
         self._vision_close_pending = False   # True after vision injected; next turn_complete closes camera
@@ -668,6 +674,12 @@ class JarvisLive:
         self.ui.on_engine_change  = self._on_engine_change    # CLAUDE ↔ GEMINI → rebuild session
         self.ui.on_compact        = self.compact              # /compact banner → compact
         self.ui.on_briefing       = self.briefing             # BRIEFING button → briefing now
+        self.ui.on_persona_change = self._on_persona_change   # a response style picked
+        self._style_pending       = ""                        # [STYLE] waiting for the wake
+        my_data.subscribe(self._after_erase)                  # « Tout effacer » (#24)
+        # The action journal keeps 90 days (config "journal_days"): what is
+        # older goes once per launch, off the UI thread.
+        threading.Thread(target=journal.prune, daemon=True, name="journal-prune").start()
         usage.set_compact_notifier(self._on_compact_due)      # every 400k tokens → ask
         self._reconnect_event: asyncio.Event | None = None
         self._reconnect_keep = True   # False → next rebuild drops the resumption handle
@@ -799,6 +811,8 @@ class JarvisLive:
         if not self.ui.muted:
             self.ui.set_state("LISTENING")
         self.ui.write_log(f"SYS: Awake — {reason}.")
+        if self._style_pending:
+            self._send_pending_style()
 
     def sleep(self, reason: str = "timeout") -> None:
         if not self._awake:
@@ -909,6 +923,31 @@ class JarvisLive:
         voice is a deliberate, rare act; losing it on a dropped packet was not."""
         self.request_reconnect(keep_context=False, reason="new voice")
 
+    # ── Response persona (AMELIORATIONS #15) ────────────────────────────────
+
+    def _on_persona_change(self, key: str) -> None:
+        """A persona picked in the window (Customise or the style pill). The
+        running session takes it at once through a short [STYLE] message —
+        no reconnect, the conversation goes on. The next sessions get it
+        from _build_config. Asleep, the message waits for the wake: the
+        assistant does not answer while asleep."""
+        from core import persona
+        self._style_pending = persona.style_message(key)
+        if not (self._wake_enabled and not self._awake):
+            self._send_pending_style()
+
+    def _send_pending_style(self) -> None:
+        msg, self._style_pending = self._style_pending, ""
+        if not (msg and self._loop and self.session):
+            return          # no session: the next one is built with the persona
+        asyncio.run_coroutine_threadsafe(
+            self.session.send_client_content(
+                turns={"role": "user", "parts": [{"text": msg}]},
+                turn_complete=True,
+            ),
+            self._loop,
+        )
+
     # ── Conversations: new, reopened, saved ─────────────────────────────────
 
     def _on_loop(self, fn, *args) -> None:
@@ -935,13 +974,16 @@ class JarvisLive:
         if (len(log) <= self._conv_saved.get(token, 0) or len(log) < 2
                 or not any(e["who"] == "you" for e in log)):
             return None
-        return {"token": token, "log": list(log), "work": list(self._session_log)}
+        return {"token": token, "log": list(log), "work": list(self._session_log),
+                "erasures": my_data.erasures()}     # see _save_conversation
 
-    def _start_conversation(self, block: dict | None = None, note: str = "") -> None:
+    def _start_conversation(self, block: dict | None = None, note: str = "",
+                            save: bool = True) -> None:
         """Make `block` (a conversation of the memory graph, with its "log")
         the conversation going on, or a new empty one when None. The one
-        before is saved in the background. On the loop's thread."""
-        snap = self._conv_snapshot()
+        before is saved in the background — unless `save` is False (the user
+        just erased everything). On the loop's thread."""
+        snap = self._conv_snapshot() if save else None
         saving = snap is not None and self._loop is not None and self._loop.is_running()
         if saving:
             self._loop.create_task(self._save_conversation(snap))
@@ -1002,6 +1044,16 @@ class JarvisLive:
             self.ui.write_log("SYS: Cette conversation n'est plus dans le graphe mémoire.")
             return
         self._start_conversation(block, f"SYS: Conversation reprise — « {block.get('title', '')} »")
+
+    def _after_erase(self, result: dict) -> None:
+        """« Tout effacer » (memory/my_data.py, #24) just ran: the
+        conversation going on is dropped without being saved — saving it
+        would put a block back into the empty graph — and a fresh session
+        starts, with no memory and no context. Any thread."""
+        self._on_loop(self._start_conversation, None,
+                      f"SYS: Tout a été effacé — {result.get('facts', 0)} fait(s), "
+                      f"{result.get('conversations', 0)} conversation(s) et les sauvegardes. "
+                      f"Jarvis repart de zéro.", False)
 
     def save_before_quit(self, timeout: float = 15.0) -> None:
         """The window is closing: save the conversation going on before the
@@ -1193,6 +1245,7 @@ class JarvisLive:
             return
         if typed:
             self._loop.call_soon_threadsafe(self._record_turn, "you", text)
+        self._turn_source = "typed" if typed else "ui"
         asyncio.run_coroutine_threadsafe(
             self.session.send_client_content(
                 turns={"role": "user", "parts": [{"text": text}]},
@@ -1270,6 +1323,7 @@ class JarvisLive:
     def interrupt(self) -> None:
         """Stop JARVIS mid-speech: drain queued audio and open mic immediately."""
         self._interrupted = True
+        self.ui.clear_captions()
         q = self.audio_in_queue
         if q:
             drained = 0
@@ -1379,7 +1433,9 @@ class JarvisLive:
             ),
         })
 
-        parts = [time_ctx, identity_ctx]
+        # The response persona (core/persona.py): empty for Standard.
+        from core import persona
+        parts = [time_ctx, identity_ctx, persona.prompt_block()]
         if mem_str:
             parts.append(mem_str)
         if self._conv_context:
@@ -1506,6 +1562,12 @@ class JarvisLive:
             _task_id = f"{name}-{fc.id or id(fc)}"
             self.ui.task_start(_task_id, _task_label(name, args))
         _failed = False
+        # The JOURNAL page (#50): who asked, how long it took, and which undo
+        # entry it left — the ids handed out by push_undo while it ran.
+        _source      = self._turn_source
+        _timer       = journal.Timer()
+        _undo_before = undo_stack.last_pushed()
+        _undid       = undo_stack.top_id() if name == "undo" else None
 
         if name == "save_memory":
             # A field the user deleted in the MEMORY panel stays deleted: what
@@ -1516,6 +1578,9 @@ class JarvisLive:
             if key and value:
                 update_memory({category: {key: {"value": value}}})
                 print(f"[Memory] 💾 save_memory: {category}/{key} = {value}")
+                # The value itself stays in the memory, not in a second file.
+                journal.record(_source, name, {"category": category, "key": key},
+                               "saved", ms=_timer.ms())
             return types.FunctionResponse(
                 id=fc.id, name=name,
                 response={"result": "ok", "silent": True}
@@ -1629,6 +1694,13 @@ class JarvisLive:
                         except Exception:
                             pass
                     await asyncio.sleep(1.5)
+                    # os._exit skips atexit: the lab servers (a container, a
+                    # program in a folder) would outlive Jarvis.
+                    try:
+                        from actions import lab as _lab
+                        await asyncio.to_thread(_lab.stop_servers)
+                    except Exception:
+                        pass
                     import os as _os
                     _os._exit(0)
                 asyncio.create_task(_do_shutdown())
@@ -1641,6 +1713,10 @@ class JarvisLive:
                         "response": None, "session_memory": None}
                 r = await loop.run_in_executor(None, lambda: self._action_registry.run(name, args, _ctx))
                 result = r or "Done."
+                # The globe (#7): the town of a weather request lights up and
+                # the globe turns to it. Looked up locally, no network.
+                if name == "weather_report" and args.get("city"):
+                    self.ui.show_place(str(args["city"]), "Météo")
                 # web_search: mirror results to the on-screen content panel
                 if (name == "web_search" and r
                         and not r.startswith("No results")
@@ -1649,6 +1725,9 @@ class JarvisLive:
                     _query = args.get("query") or ", ".join(args.get("items", []))
                     _label = f"{_mode.upper()} — {_query[:38]}" if _query else _mode.upper()
                     self.ui.show_content(_label, r)
+                    # News: the first town the result names, if any (#7).
+                    if _mode == "news":
+                        self.ui.show_places_in(r, "Actualité")
 
             else:
                 if self._plugin_registry.has(name):
@@ -1666,10 +1745,21 @@ class JarvisLive:
             traceback.print_exc()
             self.speak_error(name, e)
 
+        _ok = not (_failed or _FAIL_RE.match(str(result)[:80]))
         if _task_id:
-            self.ui.task_end(_task_id, ok=not (_failed or _FAIL_RE.match(str(result)[:80])))
+            self.ui.task_end(_task_id, ok=_ok)
 
         print(f"[JARVIS] 📤 {name} → {str(result)[:80]}")
+
+        # One line in the journal per tool call, whatever the tool. An undo
+        # entry pushed while it ran is the top of the stack now (tool calls run
+        # one after another), unless it was undone again in the same breath.
+        _top = undo_stack.top_id()
+        _undone = ({"undid": _undid} if name == "undo" and _undid is not None
+                   and str(args.get("action", "")).lower() != "list" else {})
+        journal.record(_source, name, args, result, ok=_ok, ms=_timer.ms(),
+                       undo=_top if _top is not None and _top > _undo_before else None,
+                       **_undone)
 
         # A tool that declared itself NON_BLOCKING also says when its answer may
         # re-enter the conversation. Without this the model finishes whatever it
@@ -1884,6 +1974,18 @@ class JarvisLive:
             self._vision_busy = False
         return True
 
+    def _caption_out(self, out_buf: list) -> None:
+        """Live subtitle of the answer so far (AMELIORATIONS #14). Nothing
+        while an interrupted answer drains, and not the tail the API re-sends
+        after a turn_complete once it was already shown and logged."""
+        if self._interrupted:
+            return
+        text = " ".join(out_buf).strip()
+        if (len(text) >= _REPEAT_MIN and self._last_out_logged
+                and text in self._last_out_logged):
+            return
+        self.ui.caption("assistant", text)
+
     async def _receive_audio(self):
         print("[JARVIS] 👂 Recv started")
         out_buf, in_buf = [], []
@@ -1938,12 +2040,16 @@ class JarvisLive:
                             # twice.
                             if txt and not _is_repeat_chunk(txt, out_buf):
                                 out_buf.append(txt)
+                                self._caption_out(out_buf)
 
                         if sc.input_transcription and sc.input_transcription.text:
                             txt = _clean_transcript(sc.input_transcription.text)
                             if txt:
                                 in_buf.append(txt)
                                 self._last_user_speech = time.monotonic()
+                                self._turn_source = "phone" if self._phone_active else "voice"
+                                if not self._interrupted:
+                                    self.ui.caption("user", " ".join(in_buf))
 
                         if sc.turn_complete:
                             if self._turn_done_event:
@@ -1977,6 +2083,11 @@ class JarvisLive:
                             if full_out and len(full_out) >= _REPEAT_MIN and self._last_out_logged:
                                 if full_out in self._last_out_logged:
                                     full_out = ""
+                            # The subtitle stays 4 s after the turn, then fades.
+                            if full_out:
+                                self.ui.caption("assistant", full_out, final=True)
+                            elif full_in:
+                                self.ui.caption("user", full_in, final=True)
                             if full_out:
                                 self._last_out_logged = full_out
                                 self.ui.write_log(f"{self._asst_name}: {full_out}")
@@ -2307,9 +2418,15 @@ class JarvisLive:
                 # first words stand in for it.
                 said = [e["text"] for e in snap["log"] if e["who"] == "you"]
                 summary = " / ".join(said[:2])[:280]
-            block = await asyncio.to_thread(
+            # The summary took seconds: if the user erased everything in the
+            # meantime (MES DONNÉES), this conversation goes with the rest.
+            written, block = await asyncio.to_thread(
+                my_data.unless_erased, snap["erasures"],
                 save_session_summary, summary, lang, title, snap["log"],
                 self._conv_blocks.get(token, ""))
+            if not written:
+                print("[Memory] Conversation not saved: everything was erased meanwhile.")
+                return
             if not block:
                 self.ui.write_log("ERR: La conversation n'a pas pu être enregistrée "
                                   "dans le graphe mémoire.")
@@ -2480,6 +2597,7 @@ class JarvisLive:
                     # has no desktop WAKE button — so it wakes JARVIS if asleep.
                     if self._wake_enabled and not self._awake:
                         self.wake(reason="remote command")
+                    self._turn_source = "phone"
                     await self.session.send_client_content(
                         turns={"role": "user", "parts": [{"text": text}]},
                         turn_complete=True,

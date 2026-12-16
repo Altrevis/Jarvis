@@ -5,6 +5,7 @@
 | `Jarvis-slides.pptx` | Le deck (13 slides), texte modifiable, notes de l'orateur sous chaque slide |
 | `Jarvis-slides.pdf` | Le même deck en PDF, à rendre ou à projeter sans PowerPoint |
 | `Jarvis-slides.html` | Version web autonome : ouvrir dans un navigateur, flèches pour avancer, `F` pour le plein écran |
+| `Jarvis-idees.pdf` | 54 idées d'amélioration (interface et fonctionnalités), numérotées, en 11 diapos ; source `source/idees.html`, régénérée par `build.py idees` |
 | `Jarvis-motion.mp4` | La vidéo motion design (49 s, 1920×1080, 30 i/s) avec voix off et musique de fond |
 | `source/` | Les sources (`slides.html`, `motion.html`, `narration.json`, `audio.py`) et le script qui régénère tout |
 

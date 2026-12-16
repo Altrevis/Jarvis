@@ -7,6 +7,8 @@ own renderers (core/html_deck.py and actions/create_motion_video.py):
                      ../Jarvis-slides.html   self-contained web version
     motion.html  ->  ../Jarvis-motion.mp4    1920x1080, 30 fps, H.264, with a
                      voice-over (narration.json, Gemini TTS) and music (audio.py)
+    idees.html   ->  ../Jarvis-idees.pdf     improvement ideas, one page per slide
+                     (only on request:  ... build.py idees)
 
 Run from the project root:   .venv/bin/python présentation/source/build.py
 Only one part:               ... build.py slides  |  ... build.py motion
@@ -64,6 +66,30 @@ def _pdf(src: Path, out: Path) -> None:
             browser.close()
 
 
+def idees() -> None:
+    """idees.html -> ../Jarvis-idees.pdf, one 1280x720 page per slide.
+
+    Prints every card whose text runs past its box, so an edit that makes a
+    card too long shows up here instead of being cut off in the PDF."""
+    from playwright.sync_api import sync_playwright
+    src, out = HERE / "idees.html", OUT / "Jarvis-idees.pdf"
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": 1280, "height": 720})
+            page.goto(src.resolve().as_uri(), wait_until="load")
+            page.evaluate("document.fonts.ready.then(() => true)")
+            overflow = page.evaluate("""() => [...document.querySelectorAll('.card, .pick, .slide')]
+                .filter(el => el.scrollHeight > el.clientHeight + 1)
+                .map(el => (el.querySelector('header b, h3, h2') || el).textContent.trim())""")
+            for name in overflow:
+                print(f"  ! texte trop long : {name}")
+            page.pdf(path=str(out), prefer_css_page_size=True, print_background=True)
+        finally:
+            browser.close()
+    print(f"pdf      {out}")
+
+
 SILENT = HERE / "cache" / "motion-muet.mp4"
 
 
@@ -100,6 +126,8 @@ if __name__ == "__main__":
     what = set(sys.argv[1:]) or {"slides", "motion"}
     if "slides" in what:
         slides()
+    if "idees" in what:
+        idees()
     if "motion" in what:
         motion()
     elif "son" in what:

@@ -55,6 +55,16 @@ psutil>=5.9,<8
 send2trash                   # file_controller — recoverable deletes
 python-pptx                  # file_processor — presentation reading
 
+# ── ÉDITEUR: the real terminal ────────────────────────────────────────────────
+# A shell in a pseudo-terminal (ptyprocess on Linux/macOS, pywinpty's ConPTY on
+# Windows), its screen kept by pyte. Without them the terminal falls back to
+# one command at a time. pyte is LGPL-3.0, used unmodified as a separate
+# library (see credits.json). The diagnostics need nothing here: the language
+# servers (pyright, TypeScript) are the user's own tools, never in this venv.
+ptyprocess>=0.7,<1;  sys_platform != "win32"
+pywinpty>=2.0,<4;    sys_platform == "win32"
+pyte>=0.8,<1
+
 # ── Remote dashboard (control from your phone) ────────────────────────────────
 fastapi>=0.110,<1
 uvicorn[standard]>=0.27,<1

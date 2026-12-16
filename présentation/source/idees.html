@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <title>Jarvis — Idées pour la suite</title>
+  <!--
+    Source du PDF « Jarvis-idees.pdf » (une page par diapo, 1280 × 720).
+    Régénérer depuis la racine du projet :
+        .venv/bin/python présentation/source/build.py idees
+    Une idée = une <article class="card">. data-effort = 1, 2 ou 3 points ;
+    la pastille (.tag.g = Graphique, .tag.f = Fonction) sert aussi aux
+    totaux de la couverture, recalculés à l'ouverture. Les numéros sont écrits
+    à la main : la dernière page (« Par où commencer ») y renvoie.
+    Le build signale une carte dont le texte déborde.
+  -->
+  <style>
+    @font-face { font-family: "Rajdhani"; font-weight: 500;
+                 src: url("../../config/fonts/Rajdhani-500.ttf"); }
+    @font-face { font-family: "Rajdhani"; font-weight: 600;
+                 src: url("../../config/fonts/Rajdhani-600.ttf"); }
+    @font-face { font-family: "Rajdhani"; font-weight: 700;
+                 src: url("../../config/fonts/Rajdhani-700.ttf"); }
+    @font-face { font-family: "Inter"; font-weight: 400;
+                 src: url("../../config/fonts/Inter-400.ttf"); }
+    @font-face { font-family: "Inter"; font-weight: 500;
+                 src: url("../../config/fonts/Inter-500.ttf"); }
+    @font-face { font-family: "Inter"; font-weight: 600;
+                 src: url("../../config/fonts/Inter-600.ttf"); }
+
+    /* La palette de l'interface (classe C de ui.py). */
+    :root {
+      --bg: #040a14;
+      --panel: #0a1526;
+      --panel2: #0e1d33;
+      --border: #15304b;
+      --border-b: #1f4a6e;
+      --pri: #38d6ff;
+      --pri-dim: #1d7ea6;
+      --pri-gho: #0b2a42;
+      --purple: #a78bfa;
+      --green: #2fe39a;
+      --amber: #ffc94d;
+      --text: #cfe3f5;
+      --text-med: #93b4cf;
+      --text-dim: #6a8aa8;
+      --white: #eef8ff;
+      --display: "Rajdhani", "Segoe UI", Arial, sans-serif;
+      --sans: "Inter", "Segoe UI", Arial, sans-serif;
+    }
+
+    @page { size: 1280px 720px; margin: 0; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 13.5px;
+      line-height: 1.5;
+      counter-reset: page;
+    }
+    code { font-family: var(--sans); font-weight: 500; color: var(--text); }
+
+    /* ── Une diapo ─────────────────────────────────────────── */
+    .slide {
+      position: relative;
+      width: 1280px;
+      height: 720px;
+      overflow: hidden;
+      padding: 40px 56px 0;
+      break-after: page;
+      counter-increment: page;
+      background:
+        radial-gradient(ellipse 700px 420px at 100% 0%, rgba(56, 214, 255, 0.10), transparent 70%),
+        radial-gradient(ellipse 600px 400px at 0% 100%, rgba(167, 139, 250, 0.06), transparent 70%),
+        repeating-linear-gradient(0deg, rgba(56, 214, 255, 0.035) 0 1px, transparent 1px 48px),
+        repeating-linear-gradient(90deg, rgba(56, 214, 255, 0.035) 0 1px, transparent 1px 48px),
+        var(--bg);
+    }
+    .foot {
+      position: absolute;
+      left: 56px; right: 56px; bottom: 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: var(--text-dim);
+    }
+    .foot .n { font-family: var(--display); font-size: 14px; letter-spacing: 0.08em; }
+    .foot .n::before { content: counter(page, decimal-leading-zero) " / "; color: var(--pri); }
+
+    .kicker {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.26em;
+      text-transform: uppercase;
+      color: var(--pri);
+    }
+
+    /* ── Couverture ────────────────────────────────────────── */
+    .cover .titles { position: absolute; left: 72px; top: 92px; width: 640px; }
+    .cover h1 {
+      font-family: var(--display);
+      font-weight: 700;
+      font-size: 132px;
+      letter-spacing: 0.14em;
+      line-height: 1;
+      color: var(--white);
+      margin-top: 18px;
+      text-shadow: 0 0 36px rgba(56, 214, 255, 0.35);
+    }
+    .cover .subtitle {
+      font-family: var(--display);
+      font-weight: 500;
+      font-size: 36px;
+      letter-spacing: 0.04em;
+      color: var(--pri);
+      margin-top: 6px;
+    }
+    .cover .lede {
+      margin-top: 22px;
+      max-width: 560px;
+      font-size: 16px;
+      line-height: 1.6;
+      color: var(--text-med);
+    }
+    .cover .lede b { color: var(--white); font-weight: 600; }
+    .cover svg { position: absolute; right: 40px; top: 46px; width: 500px; height: 500px; }
+
+    .figures {
+      position: absolute;
+      left: 72px; right: 72px; bottom: 98px;
+      display: grid;
+      grid-template-columns: repeat(4, 0.75fr) 2.6fr;
+      border-top: 1px solid var(--border-b);
+      padding-top: 18px;
+    }
+    .figures b {
+      display: block;
+      font-family: var(--display);
+      font-weight: 600;
+      font-size: 44px;
+      line-height: 1;
+      color: var(--white);
+    }
+    .figures span {
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.2em;
+      text-transform: uppercase;
+      color: var(--text-dim);
+    }
+    .legend { font-size: 12px; color: var(--text-med); line-height: 1.9; white-space: nowrap; }
+    .legend .row { display: flex; align-items: center; gap: 10px; }
+    .legend .row + .row { margin-top: 6px; }
+    .legend .effort { margin: 0 2px 0 10px; }
+    .done {
+      position: absolute;
+      left: 72px; right: 72px; bottom: 50px;
+      font-size: 12px;
+      color: var(--text-dim);
+    }
+    .done b { color: var(--text-med); font-weight: 600; }
+
+    /* ── En-tête d'un thème ────────────────────────────────── */
+    .head {
+      display: flex;
+      align-items: flex-end;
+      gap: 22px;
+      height: 76px;
+      border-bottom: 1px solid var(--border-b);
+      padding-bottom: 12px;
+    }
+    .head .num {
+      font-family: var(--display);
+      font-weight: 600;
+      font-size: 66px;
+      line-height: 0.85;
+      color: var(--pri);
+      text-shadow: 0 0 24px rgba(56, 214, 255, 0.45);
+    }
+    .head h2 {
+      font-family: var(--display);
+      font-weight: 600;
+      font-size: 38px;
+      line-height: 1;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--white);
+      margin-top: 4px;
+    }
+    .head .aside {
+      margin-left: auto;
+      max-width: 360px;
+      text-align: right;
+      font-size: 13px;
+      color: var(--text-med);
+    }
+
+    /* ── Les cartes ────────────────────────────────────────── */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      grid-template-rows: repeat(2, 252px);
+      gap: 16px 18px;
+      margin-top: 20px;
+    }
+    .card {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      background: linear-gradient(180deg, rgba(14, 29, 51, 0.95), rgba(10, 21, 38, 0.95));
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 18px 14px;
+      overflow: hidden;
+    }
+    /* Coins de visée, comme les cartes de l'interface. */
+    .card::before, .card::after {
+      content: "";
+      position: absolute;
+      width: 14px; height: 14px;
+      border: 0 solid var(--pri-dim);
+    }
+    .card::before { top: -1px; left: -1px; border-top-width: 2px; border-left-width: 2px; border-top-left-radius: 10px; }
+    .card::after { bottom: -1px; right: -1px; border-bottom-width: 2px; border-right-width: 2px; border-bottom-right-radius: 10px; }
+
+    .card header { display: flex; align-items: center; gap: 10px; }
+    .card header b {
+      font-family: var(--display);
+      font-weight: 600;
+      font-size: 20px;
+      line-height: 1;
+      color: var(--pri);
+      letter-spacing: 0.04em;
+    }
+    .tag {
+      font-size: 9.5px;
+      font-weight: 600;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      padding: 2px 8px;
+      border-radius: 20px;
+      border: 1px solid;
+    }
+    .tag.g { color: var(--pri); border-color: rgba(56, 214, 255, 0.45); background: rgba(56, 214, 255, 0.08); }
+    .tag.f { color: var(--purple); border-color: rgba(167, 139, 250, 0.45); background: rgba(167, 139, 250, 0.08); }
+
+    /* Effort : trois points, data-effort en allume 1, 2 ou 3. */
+    .effort {
+      position: relative;
+      display: inline-block;
+      flex: none;
+      width: 38px; height: 10px;
+      margin-left: auto;
+      background: radial-gradient(circle at 5px 5px, #2a5878 3.5px, transparent 4px) 0 0 / 14px 10px repeat-x;
+    }
+    .effort::before {
+      content: "";
+      position: absolute;
+      top: 0; bottom: 0; left: 0;
+      background: radial-gradient(circle at 5px 5px, var(--pri) 3.5px, transparent 4px) 0 0 / 14px 10px repeat-x;
+    }
+    [data-effort="1"] .effort::before { width: 10px; }
+    [data-effort="2"] .effort::before { width: 24px; }
+    [data-effort="3"] .effort::before { width: 38px; }
+
+    .card h3 {
+      font-size: 19px;
+      font-weight: 600;
+      line-height: 1.3;
+      color: var(--white);
+      margin-top: 12px;
+    }
+    .card p { margin-top: 7px; color: var(--text); font-size: 14.5px; line-height: 1.55; }
+    .card small {
+      display: block;
+      margin-top: auto;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--text-med);
+    }
+    .card small em {
+      font-style: normal;
+      font-size: 9.5px;
+      font-weight: 600;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--text-dim);
+      margin-right: 6px;
+    }
+
+    /* ── Par où commencer ──────────────────────────────────── */
+    .picks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 20px; }
+    .pick {
+      background: linear-gradient(180deg, rgba(14, 29, 51, 0.95), rgba(10, 21, 38, 0.95));
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--c);
+      border-radius: 10px;
+      padding: 18px 20px 12px;
+      height: 488px;
+    }
+    .pick h3 {
+      font-family: var(--display);
+      font-weight: 600;
+      font-size: 24px;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--c);
+    }
+    .pick > p { font-size: 12.5px; color: var(--text-med); margin-top: 2px; }
+    .pick ol { list-style: none; margin-top: 12px; }
+    .pick li {
+      display: grid;
+      grid-template-columns: 48px 1fr;
+      padding: 10px 0 11px;
+      border-top: 1px solid var(--border);
+    }
+    .pick li b {
+      font-family: var(--display);
+      font-weight: 600;
+      font-size: 18px;
+      color: var(--c);
+      line-height: 1.2;
+    }
+    .pick li strong { display: block; font-weight: 600; color: var(--white); font-size: 13.5px; }
+    .pick li span { font-size: 12px; color: var(--text-med); line-height: 1.4; }
+    .note-end {
+      position: absolute;
+      left: 56px; right: 56px; bottom: 46px;
+      font-size: 12px;
+      color: var(--text-dim);
+    }
+  </style>
+</head>
+<body>
+
+<!-- ════════════════════════════════════════════════════════ COUVERTURE -->
+<section class="slide cover">
+  <div class="titles">
+    <p class="kicker">Projet Ydays M1 · Pistes d'amélioration · Décembre 2026</p>
+    <h1>JARVIS</h1>
+    <p class="subtitle"><span class="total-ideas">54</span> idées pour la suite</p>
+    <p class="lede">
+      De l'interface aux fonctionnalités, des pistes pour choisir les prochains
+      chantiers. Chacune part de ce que Jarvis fait déjà, et porte un numéro&nbsp;:
+      pour en lancer une, il suffit de dire <b>«&nbsp;on fait l'idée&nbsp;12&nbsp;»</b>.
+    </p>
+  </div>
+
+  <!-- Le cœur de l'interface : globe en fil de fer, orbite, anneau de projection. -->
+  <svg viewBox="0 0 500 500" aria-hidden="true">
+    <defs>
+      <radialGradient id="halo" cx="50%" cy="46%" r="50%">
+        <stop offset="0" stop-color="#38d6ff" stop-opacity="0.22"/>
+        <stop offset="0.6" stop-color="#38d6ff" stop-opacity="0.05"/>
+        <stop offset="1" stop-color="#38d6ff" stop-opacity="0"/>
+      </radialGradient>
+      <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+        <feGaussianBlur stdDeviation="3" result="b"/>
+        <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+    </defs>
+    <circle cx="250" cy="230" r="235" fill="url(#halo)"/>
+    <g fill="none" stroke="#38d6ff" filter="url(#glow)">
+      <!-- projecteur -->
+      <ellipse cx="250" cy="440" rx="150" ry="26" stroke-opacity="0.55" stroke-width="1.5"/>
+      <ellipse cx="250" cy="440" rx="104" ry="17" stroke-opacity="0.35"/>
+      <ellipse cx="250" cy="440" rx="190" ry="34" stroke-opacity="0.18" stroke-dasharray="3 7"/>
+      <!-- globe -->
+      <g transform="rotate(-16 250 230)">
+        <circle cx="250" cy="230" r="150" stroke-width="1.8" stroke-opacity="0.95"/>
+        <ellipse cx="250" cy="230" rx="128" ry="150" stroke-opacity="0.55"/>
+        <ellipse cx="250" cy="230" rx="92" ry="150" stroke-opacity="0.5"/>
+        <ellipse cx="250" cy="230" rx="46" ry="150" stroke-opacity="0.45"/>
+        <line x1="250" y1="80" x2="250" y2="380" stroke-opacity="0.45"/>
+        <ellipse cx="250" cy="230" rx="150" ry="34" stroke-opacity="0.55"/>
+        <ellipse cx="250" cy="160" rx="133" ry="29" stroke-opacity="0.4"/>
+        <ellipse cx="250" cy="300" rx="133" ry="29" stroke-opacity="0.4"/>
+        <ellipse cx="250" cy="103" rx="83" ry="17" stroke-opacity="0.3"/>
+        <ellipse cx="250" cy="357" rx="83" ry="17" stroke-opacity="0.3"/>
+      </g>
+      <!-- orbites -->
+      <ellipse cx="250" cy="230" rx="220" ry="60" transform="rotate(-24 250 230)" stroke-opacity="0.5"/>
+      <ellipse cx="250" cy="230" rx="196" ry="92" transform="rotate(32 250 230)" stroke="#a78bfa" stroke-opacity="0.38" stroke-dasharray="2 6"/>
+    </g>
+    <g filter="url(#glow)">
+      <circle cx="58" cy="292" r="6" fill="#38d6ff"/>
+      <circle cx="447" cy="160" r="4.5" fill="#eef8ff"/>
+      <circle cx="380" cy="347" r="5" fill="#a78bfa"/>
+      <circle cx="300" cy="230" r="4" fill="#2fe39a"/>
+      <circle cx="212" cy="168" r="3.5" fill="#ffc94d"/>
+    </g>
+  </svg>
+
+  <div class="figures">
+    <div><b class="total-ideas">54</b><span>idées</span></div>
+    <div><b class="total-themes">9</b><span>thèmes</span></div>
+    <div><b class="total-g">22</b><span>graphiques</span></div>
+    <div><b class="total-f">32</b><span>fonctionnalités</span></div>
+    <div class="legend">
+      <div class="row"><span class="tag g">Graphique</span><span class="tag f">Fonction</span> ce que l'idée change d'abord</div>
+      <div class="row"><span data-effort="1"><i class="effort"></i></span> quelques heures
+        <span data-effort="2"><i class="effort"></i></span> quelques jours
+        <span data-effort="3"><i class="effort"></i></span> une semaine ou plus</div>
+    </div>
+  </div>
+  <p class="done">
+    <b>Déjà livré, donc absent d'ici&nbsp;:</b> Command Center, graphe mémoire, laboratoire, éditeur,
+    mode mobile, Direction Projet, Écoute le cours. Les efforts sont indicatifs, à affiner avec le module Chiffrage.
+  </p>
+  <footer class="foot"><span>Jarvis · Pistes d'amélioration</span><span class="n total-pages">11</span></footer>
+</section>
+
+<!-- ════════════════════════════════════════════════════════ 01 -->
+<section class="slide theme">
+  <header class="head">
+    <span class="num">01</span>
+    <div><p class="kicker">Interface</p><h2>Le centre de commande</h2></div>
+    <p class="aside">Ce qu'on voit en ouvrant Jarvis, et ce qu'on peut y régler soi-même.</p>
+  </header>
+  <div class="grid">
+    <article class="card" data-effort="1">
+      <header><b>#01</b><span class="tag g">Graphique</span><i class="effort"></i></header>
+      <h3>Mode clair à chaud</h3>
+      <p>Le thème clair demande aujourd'hui d'écrire <code>"ui_theme": "light"</code> dans config/api_keys.json puis de relancer. Un interrupteur dans Customise, appliqué sans redémarrer.</p>
+      <small><em>Base</em>la palette _LIGHT de ui.py</small>
+    </article>
+    <article class="card" data-effort="2">
+      <header><b>#02</b><span class="tag g">Graphique</span><i class="effort"></i></header>
+      <h3>Thèmes complets</h3>
+      <p>Au-delà de la couleur d'accent, des ambiances prêtes (Cyan, Ambre, Alerte rouge, Monochrome, Minuit) qui changent aussi le fond, la lueur du globe et les graphiques.</p>
+      <small><em>Base</em>la classe C de ui.py</small>
+    </article>
+    <article class="card" data-effort="3">
+      <header><b>#03</b><span class="tag g">Graphique</span><i class="effort"></i></header>
+      <h3>Tableau de bord à la carte</h3>
+      <p>Choisir les cartes affichées, les déplacer et les redimensionner à la souris&nbsp;; la disposition est gardée d'une session à l'autre.</p>
+      <small><em>Base</em>les sept cartes du Command Center</small>
+    </article>
+    <article class="card" data-effort="2">
+      <header><b>#04</b><span class="tag g">Graphique</span><i class="effort"></i></header>
+      <h3>Palette de commandes</h3>
+      <p>Un raccourci ouvre une barre de recherche universelle&nbsp;: pages, outils, réglages, conversations du graphe, fichiers récents. Tout se lance au clavier.</p>
+      <small><em>Base</em>le sélecteur Ctrl+P de l'Éditeur</small>
+    </article>
+    <article class="card" data-effort="2">
+      <header><b>#05</b><span class="tag g">Graphique</span><i class="effort"></i></header>
+      <h3>Mission timeline cliquable</h3>
+      <p>Cliquer une tâche ouvre son détail&nbsp;: la demande, les étapes, les fichiers produits, les jetons dépensés, et un bouton Relancer.</p>
+      <small><em>Base</em>la carte Mission timeline</small>
+    </article>
+    <article class="card" data-effort="1">
+      <header><b>#06</b><span class="tag g">Graphique</span><i class="effort"></i></header>
+      <h3>Centre de notifications</h3>
+      <p>Une cloche dans la barre du haut garde l'historique des fins de tâche, des erreurs et des souvenirs ajoutés, au lieu de messages qui disparaissent.</p>
+      <small><em>Base</em>les toasts existants («&nbsp;Nouveau souvenir&nbsp;»)</small>
+    </article>
+  </div>
+  <footer class="foot"><span>Jarvis · Pistes d'amélioration</span><span class="n total-pages">11</span></footer>
+</section>
+
+<!-- ════════════════════════════════════════════════════════ 02 -->
+<section class="slide theme">
+  <header class="head">
+    <span class="num">02</span>
+    <div><p class="kicker">Interface</p><h2>Animation et identité</h2></div>
+    <p class="aside">Rendre le cœur plus vivant, et Jarvis présent même fenêtre réduite.</p>
+  </header>
+  <div class="grid">
+    <article class="card" data-effort="2">
+      <header><b>#07</b><span class="tag g">Graphique</span><i class="effort"></i></header>
+      <h3>Globe géographique</h3>
+      <p>Le globe devient une vraie Terre en fil de fer&nbsp;: un point s'allume sur la ville de la météo, le pays d'une actualité, un arc dessine un trajet.</p>
+      <small><em>Base</em>HudCanvas, le globe dessiné en ~3 ms par image</small>
+    </article>
+    <article class="card" data-effort="2">
+      <header><b>#08</b><span class="tag g">Graphique</span><i class="effort"></i></header>
+      <h3>Mini-Jarvis flottant</h3>
+      <p>Une bulle compacte, toujours au premier plan dans un coin de l'écran&nbsp;: le globe en petit, l'état, les sous-titres. La grande fenêtre seulement quand on en a besoin.</p>
+      <small><em>Base</em>le mode étroit existant (barre d'icônes seule)</small>
+    </article>
+    <article class="card" data-effort="2">
+      <header><b>#09</b><span class="tag g">Graphique</span><i class="effort"></i></header>
+      <h3>Écran de veille</h3>
+      <p>Après quelques minutes sans activité&nbsp;: horloge géante, météo, prochain cours, tâches en fond&nbsp;; le globe ralentit, la lueur baisse. «&nbsp;Hey Jarvis&nbsp;» le réveille.</p>
+      <small><em>Base</em>FOCUS MODE, qui range déjà les cartes</small>
+    </article>
+    <article class="card" data-effort="1">
+      <header><b>#10</b><span class="tag g">Graphique</span><i class="effort"></i></header>
+      <h3>Transitions animées</h3>
+      <p>Pages qui glissent, cartes qui s'allument en cascade, globe qui «&nbsp;plonge&nbsp;» vers la page ouverte. Une option «&nbsp;Réduire les animations&nbsp;» les coupe.</p>
+      <small><em>Base</em>MainWindow._set_page</small>
+    </article>
+    <article class="card" data-effort="1">
+      <header><b>#11</b><span class="tag g">Graphique</span><i class="effort"></i></header>
+      <h3>Sons d'interface</h3>
+      <p>Des sons courts et discrets pour le réveil, la fin d'une tâche, une erreur, composés par code comme la musique de la vidéo&nbsp;: sans échantillon ni licence.</p>
+      <small><em>Base</em>présentation/source/audio.py (numpy)</small>
+    </article>
+    <article class="card" data-effort="2">
+      <header><b>#12</b><span class="tag g">Graphique</span><i class="effort"></i></header>
+      <h3>Accessibilité</h3>
+      <p>Taille de texte réglable, contraste renforcé, navigation complète au clavier, un nom lisible par un lecteur d'écran sur chaque bouton&nbsp;; vérifiée par un audit WCAG.</p>
+      <small><em>Base</em>les tons TEXT_DIM déjà calculés à 5:1</small>
+    </article>
+  </div>
+  <footer class="foot"><span>Jarvis · Pistes d'amélioration</span><span class="n total-pages">11</span></footer>
+</section>
+
+<!-- ════════════════════════════════════════════════════════ 03 -->
+<section class="slide theme">
+  <header class="head">
+    <span class="num">03</span>
+    <div><p class="kicker">Échanger</p><h2>Conversation et voix</h2></div>
+    <p class="aside">Mieux lire ce qu'il répond, mieux se faire comprendre.</p>
+  </header>
+  <div class="grid">
+    <article class="card" data-effort="2">
+      <header><b>#13</b><span class="tag g">Graphique</span><i class="effort"></i></header>
+      <h3>Réponses mises en forme</h3>
+      <p>Titres, listes, tableaux, liens cliquables et blocs de code colorés avec un bouton Copier dans la carte Conversation&nbsp;; les images générées s'affichent en ligne.</p>
+      <small><em>Base</em>la carte Conversation</small>
+    </article>
+    <article class="card" data-effort="1">
+      <header><b>#14</b><span class="tag g">Graphique</span><i class="effort"></i></header>
+      <h3>Sous-titres en direct</h3>
+      <p>Ce que Jarvis entend et dit s'affiche en grand sous le cœur, mot à mot. Utile en salle bruyante, en démo devant un jury, et pour l'accessibilité.</p>
+      <small><em>Base</em>les transcriptions que reçoit déjà la carte Conversation</small>
+    </article>
+    <article class="card" data-effort="1">
+      <header><b>#15</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Personnalités de réponse</h3>
+      <p>Concis, pédagogue, prof de révision, formel pour une soutenance&nbsp;: un réglage ou «&nbsp;passe en mode prof&nbsp;» change le ton et la longueur des réponses.</p>
+      <small><em>Base</em>core/prompt.txt</small>
+    </article>
+    <article class="card" data-effort="3">
+      <header><b>#16</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Mot de réveil personnalisé</h3>
+      <p>Le nom de l'assistant se change déjà, mais le réveil reste «&nbsp;Hey Jarvis&nbsp;», le modèle pré-entraîné d'openwakeword. Entraîner un modèle pour le nom choisi.</p>
+      <small><em>Base</em>core/wake_word.py</small>
+    </article>
+    <article class="card" data-effort="2">
+      <header><b>#17</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Dictée partout</h3>
+      <p>«&nbsp;Dicte&nbsp;»&nbsp;: ce qu'on dit est tapé là où se trouve le curseur, dans n'importe quelle application, ponctuation à la voix et «&nbsp;efface la dernière phrase&nbsp;».</p>
+      <small><em>Base</em>la frappe clavier de computer_control</small>
+    </article>
+    <article class="card" data-effort="3">
+      <header><b>#18</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Interprète en direct</h3>
+      <p>Deux personnes, deux langues&nbsp;: Jarvis dit chaque phrase dans la langue de l'autre et garde la transcription bilingue de l'échange.</p>
+      <small><em>Base</em>la détection de langue de Gemini Live</small>
+    </article>
+  </div>
+  <footer class="foot"><span>Jarvis · Pistes d'amélioration</span><span class="n total-pages">11</span></footer>
+</section>
+
+<!-- ════════════════════════════════════════════════════════ 04 -->
+<section class="slide theme">
+  <header class="head">
+    <span class="num">04</span>
+    <div><p class="kicker">Graphe mémoire</p><h2>Ce qu'il retient</h2></div>
+    <p class="aside">Les liens restent faits à la main&nbsp;; Jarvis aide à s'y retrouver.</p>
+  </header>
+  <div class="grid">
+    <article class="card" data-effort="1">
+      <header><b>#19</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Recherche dans les souvenirs</h3>
+      <p>Un mot retrouve les faits et les phrases exactes des conversations, centre la vue sur le bloc et rouvre la conversation au bon endroit.</p>
+      <small><em>Base</em>memory/conversations/&lt;id&gt;.json</small>
+    </article>
+    <article class="card" data-effort="2">
+      <header><b>#20</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Liens suggérés</h3>
+      <p>Jarvis propose en pointillés des liens entre blocs proches (même projet, même sujet)&nbsp;; un clic les accepte ou les écarte. Le lien reste un choix de l'utilisateur.</p>
+      <small><em>Base</em>memory/memory_graph.py</small>
+    </article>
+    <article class="card" data-effort="2">
+      <header><b>#21</b><span class="tag g">Graphique</span><i class="effort"></i></header>
+      <h3>Groupes et couleurs</h3>
+      <p>Encadrer des blocs dans une zone nommée («&nbsp;Ydays&nbsp;», «&nbsp;Cours&nbsp;», «&nbsp;Perso&nbsp;») et la colorer&nbsp;; un groupe se replie en un seul bloc pour alléger la vue.</p>
+      <small><em>Base</em>les positions déjà gardées dans memory_graph.json</small>
+    </article>
+    <article class="card" data-effort="2">
+      <header><b>#22</b><span class="tag g">Graphique</span><i class="effort"></i></header>
+      <h3>Vue frise</h3>
+      <p>Les mêmes blocs rangés sur une ligne du temps, jour par jour&nbsp;: ce qui a été dit et appris, dans l'ordre. Bascule Graphe&nbsp;/ Frise en un clic.</p>
+      <small><em>Base</em>la date et l'heure de chaque bloc</small>
+    </article>
+    <article class="card" data-effort="1">
+      <header><b>#23</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Export Obsidian</h3>
+      <p>Chaque bloc devient une note Markdown, chaque lien un <code>[[lien]]</code>&nbsp;: le graphe s'ouvre tel quel dans Obsidian, prévu dans la feuille de route du README.</p>
+      <small><em>Base</em>readme.md, feuille de route LVI+</small>
+    </article>
+    <article class="card" data-effort="1">
+      <header><b>#24</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>«&nbsp;Mes données&nbsp;»</h3>
+      <p>Un export lisible de tout ce que Jarvis sait (faits, conversations, liens) et un bouton pour tout effacer&nbsp;: droits d'accès et d'effacement du RGPD en deux clics.</p>
+      <small><em>Base</em>reset_memory, qui garde déjà une sauvegarde</small>
+    </article>
+  </div>
+  <footer class="foot"><span>Jarvis · Pistes d'amélioration</span><span class="n total-pages">11</span></footer>
+</section>
+
+<!-- ════════════════════════════════════════════════════════ 05 -->
+<section class="slide theme">
+  <header class="head">
+    <span class="num">05</span>
+    <div><p class="kicker">Au quotidien</p><h2>Études et organisation</h2></div>
+    <p class="aside">Pour un étudiant&nbsp;: les cours, les rendus, la concentration.</p>
+  </header>
+  <div class="grid">
+    <article class="card" data-effort="2">
+      <header><b>#25</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Emploi du temps</h3>
+      <p>Importer le calendrier de l'école (.ics)&nbsp;: le brief du matin annonce les cours du jour, un rappel arrive avant chacun, la salle est donnée à la demande.</p>
+      <small><em>Base</em>actions/reminder.py et le brief du matin</small>
+    </article>
+    <article class="card" data-effort="2">
+      <header><b>#26</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Fiches et quiz</h3>
+      <p>À partir des synthèses d'«&nbsp;Écoute le cours&nbsp;»&nbsp;: des cartes de révision exportables vers Anki, et des quiz à voix haute avec répétition espacée.</p>
+      <small><em>Base</em>les .md que produit actions/lecture.py</small>
+    </article>
+    <article class="card" data-effort="1">
+      <header><b>#27</b><span class="tag g">Graphique</span><i class="effort"></i></header>
+      <h3>Compte à rebours des rendus</h3>
+      <p>Une carte liste les rendus à venir (dossier, soutenance, partiel) avec le temps restant, en ambre puis en rouge à l'approche de l'échéance.</p>
+      <small><em>Base</em>les couleurs ACC2 et RED de l'interface</small>
+    </article>
+    <article class="card" data-effort="3">
+      <header><b>#28</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Mails</h3>
+      <p>Résumer la boîte de réception, trier, rédiger une réponse en brouillon&nbsp;; rien ne part sans un clic de l'utilisateur, comme pour les actions sensibles.</p>
+      <small><em>Base</em>core/confirm.py</small>
+    </article>
+    <article class="card" data-effort="2">
+      <header><b>#29</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Focus étendu</h3>
+      <p>FOCUS MODE avec minuteur Pomodoro, sites distrayants bloqués pendant la séance, notifications retenues, et un bilan du temps de travail le soir.</p>
+      <small><em>Base</em>FOCUS MODE</small>
+    </article>
+    <article class="card" data-effort="2">
+      <header><b>#30</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Routines vocales</h3>
+      <p>«&nbsp;Mode travail&nbsp;» ouvre VS Code, la playlist et les bons dossiers&nbsp;; «&nbsp;Bonne nuit&nbsp;» range et met en veille. Les routines s'enregistrent à la voix.</p>
+      <small><em>Base</em>les outils existants, enchaînés</small>
+    </article>
+  </div>
+  <footer class="foot"><span>Jarvis · Pistes d'amélioration</span><span class="n total-pages">11</span></footer>
+</section>
+
+<!-- ════════════════════════════════════════════════════════ 06 -->
+<section class="slide theme">
+  <header class="head">
+    <span class="num">06</span>
+    <div><p class="kicker">IT</p><h2>Projets et agents</h2></div>
+    <p class="aside">Voir les agents travailler, relier le dossier Scrum au vrai code.</p>
+  </header>
+  <div class="grid">
+    <article class="card" data-effort="2">
+      <header><b>#31</b><span class="tag g">Graphique</span><i class="effort"></i></header>
+      <h3>Agents en direct</h3>
+      <p>Une vue chantier&nbsp;: chaque spécialiste avec son étape, les fichiers qu'il touche, ses jetons, et des boutons Pause, Reprendre, Arrêter.</p>
+      <small><em>Base</em>core/orchestrator.py, carte Active agents</small>
+    </article>
+    <article class="card" data-effort="2">
+      <header><b>#32</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Backlog vers GitHub ou Jira</h3>
+      <p>Direction Projet pousse les user stories en issues et crée les sprints&nbsp;; le burndown se calcule ensuite sur les issues réellement fermées.</p>
+      <small><em>Base</em>actions/scrum.py</small>
+    </article>
+    <article class="card" data-effort="2">
+      <header><b>#33</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Git dans l'Éditeur</h3>
+      <p>Diff visuel des changements, message de commit rédigé par Claude, revue de code automatique avant chaque commit.</p>
+      <small><em>Base</em>ui_editor.py, mode MODIFIER</small>
+    </article>
+    <article class="card" data-effort="3">
+      <header><b>#34</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Terminal et diagnostics</h3>
+      <p>Un terminal intégré et les erreurs soulignées dans le code (serveurs de langage Python et TypeScript), pour que l'Éditeur se suffise à lui-même.</p>
+      <small><em>Base</em>ui_editor.py</small>
+    </article>
+    <article class="card" data-effort="2">
+      <header><b>#35</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Modèles de laboratoire</h3>
+      <p>Des labos prêts en un clic (Flask, FastAPI, React, Node), et les comparaisons tracées en graphique&nbsp;: temps et mémoire sur plusieurs exécutions.</p>
+      <small><em>Base</em>actions/lab.py et ses runs.jsonl</small>
+    </article>
+    <article class="card" data-effort="2">
+      <header><b>#36</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Répétition de soutenance</h3>
+      <p>Jarvis joue le jury à partir du dossier Direction Projet&nbsp;: questions à voix haute, chronomètre, puis un retour sur les réponses et le temps de parole.</p>
+      <small><em>Base</em>actions/direction.py</small>
+    </article>
+  </div>
+  <footer class="foot"><span>Jarvis · Pistes d'amélioration</span><span class="n total-pages">11</span></footer>
+</section>
+
+<!-- ════════════════════════════════════════════════════════ 07 -->
+<section class="slide theme">
+  <header class="head">
+    <span class="num">07</span>
+    <div><p class="kicker">Mode mobile</p><h2>Le téléphone et ailleurs</h2></div>
+    <p class="aside">L'appli installée fonctionne&nbsp;; la rendre plus présente et plus robuste.</p>
+  </header>
+  <div class="grid">
+    <article class="card" data-effort="2">
+      <header><b>#37</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Notifications sur le téléphone</h3>
+      <p>Une tâche longue se termine, un rappel tombe&nbsp;: le téléphone vibre, même appli fermée, par Web Push.</p>
+      <small><em>Base</em>le service worker dashboard/static/sw.js</small>
+    </article>
+    <article class="card" data-effort="1">
+      <header><b>#38</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Partager vers Jarvis</h3>
+      <p>Jarvis apparaît dans le menu Partager du téléphone&nbsp;: une photo, un PDF ou un lien partagé depuis n'importe quelle appli arrive sur le PC.</p>
+      <small><em>Base</em>le manifeste de dashboard/pwa.py (share_target)</small>
+    </article>
+    <article class="card" data-effort="2">
+      <header><b>#39</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Adresse stable</h3>
+      <p>L'appli suit l'IP du PC, qui a déjà changé d'une session à l'autre. Un nom local (mDNS, jarvis.local) inscrit dans le certificat évite de rescanner le QR code.</p>
+      <small><em>Base</em>_ensure_certs() de dashboard/server.py</small>
+    </article>
+    <article class="card" data-effort="1">
+      <header><b>#40</b><span class="tag g">Graphique</span><i class="effort"></i></header>
+      <h3>Raccourcis de l'appli</h3>
+      <p>Un appui long sur l'icône propose «&nbsp;Parler&nbsp;», «&nbsp;Envoyer un fichier&nbsp;», «&nbsp;Briefing&nbsp;»&nbsp;; à l'ouverture, les dernières réponses d'abord.</p>
+      <small><em>Base</em>le manifeste de dashboard/pwa.py (shortcuts)</small>
+    </article>
+    <article class="card" data-effort="2">
+      <header><b>#41</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>L'œil du téléphone</h3>
+      <p>«&nbsp;Regarde ça&nbsp;»&nbsp;: la caméra du téléphone sert d'yeux à Jarvis, pour un tableau en cours, un schéma, un montage électronique.</p>
+      <small><em>Base</em>actions/screen_processor.py (écran et webcam du PC)</small>
+    </article>
+    <article class="card" data-effort="3">
+      <header><b>#42</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Hors du Wi-Fi</h3>
+      <p>Utiliser Jarvis depuis l'école ou en 4G grâce à un réseau privé (Tailscale, WireGuard), sans jamais exposer le PC sur Internet.</p>
+      <small><em>Base</em>le couplage chiffré actuel</small>
+    </article>
+  </div>
+  <footer class="foot"><span>Jarvis · Pistes d'amélioration</span><span class="n total-pages">11</span></footer>
+</section>
+
+<!-- ════════════════════════════════════════════════════════ 08 -->
+<section class="slide theme">
+  <header class="head">
+    <span class="num">08</span>
+    <div><p class="kicker">Coût et tenue</p><h2>Jetons et fiabilité</h2></div>
+    <p class="aside">Dépenser moins de jetons, et ne jamais rester bloqué.</p>
+  </header>
+  <div class="grid">
+    <article class="card" data-effort="1">
+      <header><b>#43</b><span class="tag g">Graphique</span><i class="effort"></i></header>
+      <h3>Courbe des jetons</h3>
+      <p>config/usage.json garde déjà 14 jours par moteur, mais seul le total du jour s'affiche. Une courbe par jour et par moteur montre où partent les jetons.</p>
+      <small><em>Base</em>core/usage.py</small>
+    </article>
+    <article class="card" data-effort="2">
+      <header><b>#44</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Budget quotidien</h3>
+      <p>Un plafond par jour&nbsp;: une alerte à 80&nbsp;%, puis à 100&nbsp;% la réflexion passe sur la passerelle gratuite ou Gemini, et Jarvis le dit.</p>
+      <small><em>Base</em>core/usage.py et core/gateway.py</small>
+    </article>
+    <article class="card" data-effort="2">
+      <header><b>#45</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Cache de réponses</h3>
+      <p>Une question déjà posée (définition, conversion, explication) reçoit la réponse gardée, à zéro jeton, avec la date de la réponse d'origine.</p>
+      <small><em>Base</em>core/claude.py</small>
+    </article>
+    <article class="card" data-effort="3">
+      <header><b>#46</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Mode hors ligne</h3>
+      <p>Sans Internet, les commandes de base répondent encore&nbsp;: transcription Whisper et modèle local Ollama. Les briques existent mais rien ne les appelle.</p>
+      <small><em>Base</em>core/stt.py et core/llm_client.py</small>
+    </article>
+    <article class="card" data-effort="1">
+      <header><b>#47</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Sauvegarde en un clic</h3>
+      <p>Mémoire, graphe, conversations, réglages et téléphones couplés dans une archive datée, restaurable sur un autre PC.</p>
+      <small><em>Base</em>les dossiers memory/ et config/</small>
+    </article>
+    <article class="card" data-effort="2">
+      <header><b>#48</b><span class="tag g">Graphique</span><i class="effort"></i></header>
+      <h3>Premier lancement guidé</h3>
+      <p>Un assistant pas à pas (clés, micro, voix, nom, thème), puis un bilan de santé à chaque démarrage&nbsp;: CLI Claude, Docker, certificat mobile, quota Gemini.</p>
+      <small><em>Base</em>setup.py et la carte LLM status</small>
+    </article>
+  </div>
+  <footer class="foot"><span>Jarvis · Pistes d'amélioration</span><span class="n total-pages">11</span></footer>
+</section>
+
+<!-- ════════════════════════════════════════════════════════ 09 -->
+<section class="slide theme">
+  <header class="head">
+    <span class="num">09</span>
+    <div><p class="kicker">Confiance</p><h2>Sécurité et qualité du code</h2></div>
+    <p class="aside">Protéger l'utilisateur, et faciliter le travail à plusieurs sur le code.</p>
+  </header>
+  <div class="grid">
+    <article class="card" data-effort="1">
+      <header><b>#49</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Clés dans le trousseau</h3>
+      <p>Les clés API quittent config/api_keys.json, lisible en clair, pour le trousseau du système (Linux, macOS, Windows) par la bibliothèque keyring.</p>
+      <small><em>Base</em>memory/config_manager.py</small>
+    </article>
+    <article class="card" data-effort="2">
+      <header><b>#50</b><span class="tag g">Graphique</span><i class="effort"></i></header>
+      <h3>Journal des actions</h3>
+      <p>Tout ce que Jarvis a fait sur la machine (fichiers, réglages, messages, commandes d'agents), filtrable et exportable, avec Annuler sur chaque ligne.</p>
+      <small><em>Base</em>core/undo.py</small>
+    </article>
+    <article class="card" data-effort="1">
+      <header><b>#51</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Mode démo</h3>
+      <p>Pour une présentation&nbsp;: pas d'accès aux fichiers personnels ni aux messages, mémoire vide, scénario rejouable à l'identique. Un bouton pour entrer, un pour sortir.</p>
+      <small><em>Base</em>memory/ et config/, mis de côté le temps de la démo</small>
+    </article>
+    <article class="card" data-effort="3">
+      <header><b>#52</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Reconnaître la voix de l'utilisateur</h3>
+      <p>Une empreinte vocale locale&nbsp;: seule la voix de l'utilisateur déclenche les actions sensibles (messages, suppression, extinction), pas celle d'un voisin ou d'une vidéo.</p>
+      <small><em>Base</em>core/echo.py, qui distingue déjà sa propre voix</small>
+    </article>
+    <article class="card" data-effort="3">
+      <header><b>#53</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Découper ui.py</h3>
+      <p>11&nbsp;948 lignes dans un seul fichier&nbsp;: un module par page pour travailler à plusieurs sans conflit, avec des tests de rendu hors écran en intégration continue.</p>
+      <small><em>Base</em>le rendu offscreen déjà utilisé pour vérifier l'interface</small>
+    </article>
+    <article class="card" data-effort="1">
+      <header><b>#54</b><span class="tag f">Fonction</span><i class="effort"></i></header>
+      <h3>Polices embarquées</h3>
+      <p>Les présentations générées chargent leurs polices chez Google Fonts&nbsp;: l'adresse IP du lecteur part chez Google, ce que le tribunal de Munich a jugé contraire au RGPD en 2022.</p>
+      <small><em>Base</em>core/html_deck.py, core/deck_kit.py&nbsp;; polices déjà dans config/fonts</small>
+    </article>
+  </div>
+  <footer class="foot"><span>Jarvis · Pistes d'amélioration</span><span class="n total-pages">11</span></footer>
+</section>
+
+<!-- ════════════════════════════════════════════════════════ PAR OÙ COMMENCER -->
+<section class="slide">
+  <header class="head">
+    <span class="num">→</span>
+    <div><p class="kicker">Proposition</p><h2>Par où commencer</h2></div>
+    <p class="aside">Trois paniers pour choisir&nbsp;; rien n'empêche d'en piocher ailleurs.</p>
+  </header>
+  <div class="picks">
+    <div class="pick" style="--c: var(--green)">
+      <h3>Gains rapides</h3>
+      <p>Quelques heures chacun, visibles tout de suite.</p>
+      <ol>
+        <li><b>#01</b><div><strong>Mode clair à chaud</strong><span>Un interrupteur au lieu d'un fichier à modifier.</span></div></li>
+        <li><b>#14</b><div><strong>Sous-titres en direct</strong><span>Les transcriptions existent, il reste à les montrer.</span></div></li>
+        <li><b>#43</b><div><strong>Courbe des jetons</strong><span>Les chiffres de 14 jours sont déjà enregistrés.</span></div></li>
+        <li><b>#19</b><div><strong>Recherche dans les souvenirs</strong><span>Le graphe grossit à chaque conversation.</span></div></li>
+        <li><b>#38</b><div><strong>Partager vers Jarvis</strong><span>Une entrée dans le manifeste de l'appli.</span></div></li>
+        <li><b>#54</b><div><strong>Polices embarquées</strong><span>Ferme un point RGPD ouvert.</span></div></li>
+      </ol>
+    </div>
+    <div class="pick" style="--c: var(--pri)">
+      <h3>Pour la soutenance</h3>
+      <p>Ce qui se voit et se comprend en une démo.</p>
+      <ol>
+        <li><b>#07</b><div><strong>Globe géographique</strong><span>Le cœur réagit à ce qu'on demande.</span></div></li>
+        <li><b>#31</b><div><strong>Agents en direct</strong><span>Montre l'équipe d'experts au travail.</span></div></li>
+        <li><b>#36</b><div><strong>Répétition de soutenance</strong><span>Jarvis prépare sa propre soutenance.</span></div></li>
+        <li><b>#51</b><div><strong>Mode démo</strong><span>Une démo sûre, sans données personnelles.</span></div></li>
+        <li><b>#26</b><div><strong>Fiches et quiz</strong><span>Du cours écouté à la révision, en un geste.</span></div></li>
+        <li><b>#08</b><div><strong>Mini-Jarvis flottant</strong><span>Jarvis présent sans prendre tout l'écran.</span></div></li>
+      </ol>
+    </div>
+    <div class="pick" style="--c: var(--amber)">
+      <h3>Gros chantiers</h3>
+      <p>À chiffrer avant de s'engager.</p>
+      <ol>
+        <li><b>#53</b><div><strong>Découper ui.py</strong><span>Préalable au travail à plusieurs sur l'interface.</span></div></li>
+        <li><b>#46</b><div><strong>Mode hors ligne</strong><span>Des modèles locaux à choisir et à mesurer.</span></div></li>
+        <li><b>#03</b><div><strong>Tableau de bord à la carte</strong><span>Toute la mise en page à rendre déplaçable.</span></div></li>
+        <li><b>#18</b><div><strong>Interprète en direct</strong><span>Deux voix, deux langues, sans décalage.</span></div></li>
+        <li><b>#52</b><div><strong>Voix de l'utilisateur</strong><span>Fiabilité à prouver avant d'y confier la sécurité.</span></div></li>
+        <li><b>#42</b><div><strong>Hors du Wi-Fi</strong><span>Sécurité réseau à revoir de bout en bout.</span></div></li>
+      </ol>
+    </div>
+  </div>
+  <footer class="foot"><span>Jarvis · Pistes d'amélioration</span><span class="n total-pages">11</span></footer>
+</section>
+
+<script>
+  // Les totaux de la couverture suivent les cartes : ajouter ou retirer une
+  // idée suffit, les chiffres se mettent à jour à la régénération.
+  const fill = (cls, value) =>
+    document.querySelectorAll(cls).forEach(el => { el.textContent = value; });
+  fill(".total-ideas", document.querySelectorAll(".card").length);
+  fill(".total-themes", document.querySelectorAll(".slide.theme").length);
+  fill(".total-g", document.querySelectorAll(".card .tag.g").length);
+  fill(".total-f", document.querySelectorAll(".card .tag.f").length);
+  fill(".total-pages", document.querySelectorAll(".slide").length);
+</script>
+</body>
+</html>

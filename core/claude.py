@@ -635,6 +635,12 @@ def agent(task: str, *, append_system: str = "", model: str = "",
             raise ClaudeCancelled("cancelled while waiting for a free slot")
         raise ClaudeError(f"{AGENT_SLOTS} Claude tasks are already running — "
                           f"wait for one to finish")
+    # Every tool the agent runs (Bash, Write, Edit…) goes to the JOURNAL page
+    # (#50), source "agent", named after the module that started it
+    # (actions.scrum → "scrum") so no caller has to pass a label.
+    from core import journal
+    who = str(sys._getframe(1).f_globals.get("__name__", "")).rsplit(".", 1)[-1]
+    on_event = journal.agent_tap(on_event, who)
     try:
         tools = tuple(t for t in tools if allow_bash or t != "Bash")
         allowed = tuple(t for t in tools if t != "Bash")

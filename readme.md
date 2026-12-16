@@ -291,10 +291,14 @@ python setup.py        # creates .venv, installs deps for YOUR OS + the browser 
 A command centre: navy glass cards edged in cyan light round the assistant's core.
 
 * **The core** — the assistant, drawn as a holographic globe over a projector ring. The globe and its satellites turn faster while a task runs, the ring round it moves with the real voice, and the line under it says what it is doing (listening, speaking, working, muted). A task in progress shows underneath, with **STOP · ESC** while there is something to stop.
-* **The navigation column** — Command Center, **DIRECTION PROJET**, **ÉCOUTE LE COURS**, Memory, **GRAPHE MÉMOIRE**, **LABORATOIRE**, **ÉDITEUR**, AI Engine (Claude), Plugins, Audio Devices, Customise, Remote Control; under them the voice card (meter, microphone, **F4**) and **FOCUS MODE**, which puts the cards away and leaves the core and the conversation.
+* **The Earth** — the globe carries the world's coastlines. Ask for the weather somewhere (« Météo à Tokyo ») and that town lights up with its name while the globe turns to bring it in front (1.2 s), then holds still for 20 s. A news search lights the first town its result names — only a capitalised name of a town of 100 000 inhabitants or more, matched exactly, so « Paris Hilton » or « Mars » light nothing. For a town with a namesake abroad, the one in your computer's country comes first (« Brest » is in Brittany for a French system). Everything is local: Natural Earth's public-domain coastlines and 4 215 towns ship in `config/geo/` (226 KB), nothing is downloaded and no token is spent. With **RÉDUIRE LES ANIMATIONS** the globe jumps instead of turning.
+* **The navigation column** — Command Center, **DIRECTION PROJET**, **ÉCOUTE LE COURS**, Memory, **GRAPHE MÉMOIRE**, **LABORATOIRE**, **ÉDITEUR**, **JOURNAL**, AI Engine (Claude), Plugins, Audio Devices, Customise, Remote Control; under them the voice card (meter, microphone, **F4**) and **FOCUS MODE**, which puts the cards away and leaves the core and the conversation.
 * **The cards** — *AI Core overview* (engine, memory, voice, wake word, tasks, system), *Active agents* (the tools running now, then the specialists of `skill_spaces/` on standby), *Mission timeline* (the session's tasks and how they went), *Quick commands* (new project, briefing, `/compact`, remote control), *System monitor* (CPU, RAM, disk), *Memory insights* (one star per memory field, today's tokens) and *LLM status* (Gemini, Claude, gateway, images). Every figure is read from the machine or the configuration; nothing is invented.
 * **The conversation** — what you said and what it answered, with system lines kept small. One bar to write: **+** attaches a file (or drop it anywhere on the window), the microphone mutes and unmutes (**F4**), the arrow sends.
 * **The bars** — on top the status, the date and the time, full screen and the settings gear (wake word, push-to-talk, morning brief, auto-start, desktop shortcut, plugin settings); at the bottom the system, uptime and network, **TALK TO JARVIS** (the microphone) and **BRIEFING**, the start-up briefing on demand.
+* **Live subtitles** — what you say and what Jarvis answers appear word by word at the foot of the core (you in grey, Jarvis in white, two lines at most), and fade 4 s after the sentence ends; an interrupted answer (**Échap**, STOP) clears them. **SOUS-TITRES** in the settings gear cycles *normal → grand* (for a demo in front of a jury) *→ off*; the choice is kept.
+* **Response style** — the **STYLE · …** pill next to the status: *Standard*, *Concis*, *Pédagogue*, *Prof de révision* (quizzes you only on a course it was given) or *Formel (soutenance)*. Click it or pick one in **Customise** (there is no voice command for it: a voice tool would cost more tokens at every session than the styles themselves). The change applies to the next answer without cutting the session, and is kept for the next ones. Each style is one short instruction added to the session (under 50 tokens).
+* **Transitions** — pages slide in and fade (180 ms), the dashboard's cards light up one after another when you come back to it. **Customise → RÉDUIRE LES ANIMATIONS** makes every change instant.
 
 On a narrow window the navigation column keeps its icons only and the lower cards make room for the core; on a short one the voice card goes (the microphone is still on **TALK TO JARVIS** and in the command bar). The theme is dark by default. For the daylight version, add `"ui_theme": "light"` to `config/api_keys.json` and restart; the phone page follows the same setting. The accent colour is chosen in **Customise** (**DEFAULT** brings back the cyan).
 
@@ -326,6 +330,10 @@ It is live: the page checks both files every second, so a fact Jarvis saves in t
 * **Unlink** — hover or click a link, then the ✕ in its middle (or **Suppr**); or ✕ beside a name in the panel.
 * **The panel** — click a block: its title (edit it, **Enter**), its summary, **RELIÉ À** with every block it is linked to (a click goes there), and **SUPPRIMER CE SOUVENIR** (two clicks). Hovering a block that has links lights it up with them and fades the rest.
 * **Move around** — drag a block to place it, drag the background to move, the wheel to zoom; **TOUT VOIR** fits everything, **RÉORGANISER** brings linked blocks together.
+* **Search** — the field at the top left (**Ctrl+F**) finds the facts, the titles, the summaries and the exact sentences of every conversation, capitals and accents ignored (« memoire » finds « Mémoire »). Titles first, then summaries, then sentences, newest first. A click on a fact or a conversation selects its block; a click on a sentence reopens that conversation and scrolls the *Conversation* card to it, the words found lit. Everything is searched on the PC: no model, no token. **Échap** clears it.
+* **Groups** — right-click the background: **Nouveau groupe ici**; or **Maj + drag** a lasso round blocks, then right-click: **Grouper la sélection**. A group is a named, coloured frame behind its blocks: drag its title bar to move it with everything in it, its bottom-right corner to resize it, **▾** to fold it into one block (the links of its blocks then end on it), **▸** to open it again. Double-click its title to rename it; right-click it for its colour (the theme's own six) or to delete it — the blocks stay. A block dropped into a frame joins the group; dropped outside, it leaves. **RÉORGANISER** tidies each group inside its frame and puts the other blocks clear of the frames. `recall_memory` mentions a memory's group to Jarvis.
+* **Suggested links** — **SUGGESTIONS : OUI** shows, dashed in violet, up to three links per block between memories that talk about the same things (the words they share are in the tooltip). Hover a block, or select it: its suggestions show **✓** (link them) and **✕** (never suggest this pair again, even after a restart). Nothing is ever linked by itself, and Jarvis follows only the links you accepted. Computed on the PC from the titles, summaries and facts (TF-IDF): no model, no token. The threshold is `"graph_suggest_min"` in `config/api_keys.json` (0.22 by default; higher = fewer).
+* **MES DONNÉES** — see [Your Data](#-your-data).
 
 Renaming a fact renames its key in `long_term.json` too (its links follow); deleting a fact here makes Jarvis forget it.
 
@@ -343,7 +351,21 @@ The facts stay in `memory/long_term.json`; the conversations, the links and wher
 
 **LABORATOIRE** in the navigation column holds environments of their own: install packages, write and run scripts, compare two solutions — and the computer itself is left as it was.
 
-**A lab in a few clicks** — **+ NOUVEAU LABO**, then a model (*Python · données*, *Python · web / API*, *Python · tests*, *Node.js · API*, *Script shell*) or your own choices:
+**A lab in a few clicks** — **+ NOUVEAU LABO**, then a ready-made template or your own choices. Each template brings its language, its packages and its files (written for Jarvis, in `actions/lab_templates/`); a second click on it removes it:
+
+| Template | What you get | Starts with |
+|---|---|---|
+| **Flask** | a small notes API and its home page (`flask>=3`) | ▶ LANCER LE SERVEUR (`app.py`) |
+| **FastAPI** | a notes API, its interactive docs on `/docs` (`fastapi`, `uvicorn`) | ▶ LANCER LE SERVEUR (`app.py`) |
+| **React + Vite** | a React page served by Vite, reloaded when you edit `src/App.jsx` (`vite@8`, `react@19`) | ▶ LANCER LE SERVEUR (`serve.mjs`) |
+| **API Express** | a JSON notes API (`express@5`) | ▶ LANCER LE SERVEUR (`server.js`) |
+| **CLI Node** | a command-line tool, options read with Node's own `parseArgs` (no package) | ▶ EXÉCUTER `cli.js` (try `--nom Ada --fois 2`) |
+| **Kata pytest** | the Roman numerals kata and its 16 tests (`pytest`) | ▶ EXÉCUTER `lancer_tests.py` |
+| **Analyse pandas** | a summary of an example CSV, invented data to replace with yours (`pandas`) | ▶ EXÉCUTER `analyse.py` |
+
+Every template installs and runs at the three isolation levels below (tested on Linux).
+
+Your own choices:
 
 | Choice | Options |
 |---|---|
@@ -352,13 +374,24 @@ The facts stay in `memory/long_term.json`; the conversations, the links and wher
 | Packages | typed (`pandas, numpy==2.1, lodash@4`) or picked among suggestions |
 | While scripts run | the internet cut or allowed (it is always open to install packages; a plain folder cannot cut it), and a time limit: 30 s, 1 min or 5 min |
 
-**The bench** of a lab: its packages (✕ removes one, **+ INSTALLER** adds), its files in an editor (**+ FICHIER**, **⧉ VARIANTE** copies the file open to try another version, Ctrl+S saves — and every run saves first), **▶ EXÉCUTER** with what the script prints as it comes, **■ ARRÊTER**, **⇄ COMPARER** — tick two versions or more, 1, 3 or 5 runs each: success, median time, min–max and whether they printed the same thing, in a table with one sentence of verdict — and the history (a click shows a run's output again). **RÉINSTALLER** rebuilds the environment, **SUPPRIMER** (two clicks) deletes the lab and its folder.
+**The bench** of a lab: its packages (✕ removes one, **+ INSTALLER** adds), its files in an editor (**+ FICHIER**, **⧉ VARIANTE** copies the file open to try another version, Ctrl+S saves — and every run saves first), **▶ EXÉCUTER** with what the script prints as it comes, **■ ARRÊTER**, **⇄ COMPARER** — tick two versions or more, 1, 3 or 5 runs each: success, median time, min–max, peak memory and whether they printed the same thing, in a table with one sentence of verdict and three charts (mean time with its min–max, each version's time along the lab's history, peak memory) — and the history (a click shows a run's output again). **RÉINSTALLER** rebuilds the environment, **SUPPRIMER** (two clicks) deletes the lab and its folder. The charts are drawn from `runs.jsonl` only: a version without a figure has no bar.
 
-**By voice** — the `lab` tool does the same: *« Crée un labo Python avec pandas »*, *« Écris un script qui… et lance-le »*, *« Compare les deux versions »*, *« Qu'est-ce qu'il y a dans mes labos ? »*. Creating, installing, running and comparing finish in the background, and the page shows them as they happen (a lab Jarvis creates is announced on the page). Deleting a lab by voice asks for **CONFIRM** on screen.
+**The server of a web template** — **▶ LANCER LE SERVEUR** starts it and shows its address, `http://127.0.0.1:<port>/`, with **OUVRIR ↗** to open it in the browser; **■ ARRÊTER LE SERVEUR** (or closing Jarvis) stops it. It answers on this computer only, never from the network:
+
+| Isolation | How the server is reached |
+|---|---|
+| Conteneur Docker, Bac à sable | The lab stays cut from the network. Its server listens on a socket file in the lab (`.serve/http.sock`) and Jarvis forwards `127.0.0.1:<port>` to it. |
+| Dossier isolé | The server listens on `127.0.0.1:<port>` itself; its way out to the internet is not cut. |
+
+On macOS and Windows, Docker Desktop cannot pass the socket file out of its virtual machine: a web template is served there from a **Dossier isolé** lab (Jarvis says so). A file of your own listening elsewhere (`0.0.0.0`) is not covered by this: the templates listen where Jarvis tells them (`LAB_SOCKET`, or `LAB_HOST` and `LAB_PORT`).
+
+**By voice** — the `lab` tool does the same: *« Crée un labo Python avec pandas »*, *« Crée un labo FastAPI »*, *« Lance son serveur »*, *« Arrête »*, *« Écris un script qui… et lance-le »*, *« Compare les deux versions »*, *« Qu'est-ce qu'il y a dans mes labos ? »*. Creating, installing, running, comparing and starting a server finish in the background, and the page shows them as they happen (a lab Jarvis creates is announced on the page). Deleting a lab by voice asks for **CONFIRM** on screen.
 
 In a container the time is measured inside it, so a container's second to start does not weigh on a comparison. The first Docker lab of a language downloads its official image once (`python:3.12-slim`, `node:22-slim`, `debian:stable-slim`); it stays on the computer (`docker image rm` removes it).
 
-Each lab is a folder of `Documents/JARVIS/labs/` — `lab.json` (what it is), its scripts, its environment, and `runs.jsonl` (every run, install and comparison, with the end of its output).
+**Peak memory** — in a container, the `memory.peak` of its cgroup; in the sandbox and a folder, the largest resident size of the code, read by a small Python launcher, whose own ~10 MB are in the figure. The two ways do not count alike, so compare versions within one lab. A run stopped or out of time has no figure, nor does Windows.
+
+Each lab is a folder of `Documents/JARVIS/labs/` — `lab.json` (what it is, its template), its scripts, its environment, and `runs.jsonl` (every run, install, comparison and server, with its time, its peak memory and the end of its output).
 
 ---
 
@@ -368,8 +401,17 @@ Each lab is a folder of `Documents/JARVIS/labs/` — `lab.json` (what it is), it
 
 * **Files** — the folder as a tree (right-click: new file, new folder, rename, move to the trash, copy the path); **Ctrl+P** opens any file of the folder by typing part of its name, **Ctrl+Maj+F** searches every file (text or regular expression, case, whole word; a click on a result goes to the line). Pictures open as pictures.
 * **The code** — colours for Python, JavaScript/TypeScript, HTML, CSS, JSON, Markdown, shell, SQL, C/C++, Java, Go, Rust, PHP, YAML and more; line numbers, the current line, matching brackets, indent kept on **Enter**, **Tab**/**Maj+Tab** on a selection, **Ctrl+/** to comment, **Alt+↑ ↓** to move lines, **Ctrl+F** / **Ctrl+H** find and replace, **Ctrl+G** go to a line, **Alt+Z** wrap long lines, **Ctrl+molette** zoom. A file keeps its encoding and its line endings. A file changed on disk by something else is reloaded if you had not touched it; if you had, a banner asks which to keep.
-* **The terminal** — a command line in the open folder (`cd` works, ↑ ↓ bring back earlier commands). **F5** runs the file open (Python, Node, shell, …; an HTML or Markdown file opens in the browser). Python runs with the project's own `.venv` when there is one — never Jarvis's.
+* **The terminal** — real shells, in tabs (**＋** opens one): your `$SHELL` (PowerShell on Windows) in a pseudo-terminal, so interactive programs work as in any terminal — `python`, `npm init`, `git commit` without `-m` (the editor opens in it), `vim`, `ssh`, colours included. The project's own `.venv` comes first on the `PATH` — never Jarvis's. **Ctrl+Maj+C / V** copy and paste, **Maj+Page↑** or the wheel goes back through the last 3,000 lines, **INTERROMPRE** sends Ctrl+C. **F5** runs the file open in a free shell (Python, Node, shell, …; an HTML or Markdown file opens in the browser). Without `ptyprocess`/`pywinpty` and `pyte` installed, it falls back to one command at a time.
+* **Problems** — mistakes are underlined in waves as you type, with a dot in the margin; hover one to read it. The counter in the status bar (**✕ errors ⚠ warnings**) opens **PROBLÈMES**, the list for every open file — a click goes to the line. The checking is done by a *language server* when you have one: **pyright** (or basedpyright, pylsp) for Python, **TypeScript 7**'s own server (or typescript-language-server with an older TypeScript) for JavaScript and TypeScript, looked for in the project and in your own tools. Without one, Python still gets a quick check (syntax and names defined nowhere, e.g. `pritn`; `ruff` if it is installed) and **INSTALLER** types the install command in the terminal for you to read and run (`npm install -g pyright`) — into your tools, never into Jarvis. A server starts with the first file of its language and stops with the folder. Measured on a typo: underlined in 0.4 s with the quick check, 0.7 s with pyright.
+* **Git** — the branch icon above the files (**Ctrl+Maj+G**) turns the page into a visual Git client for the open folder (see below).
 * **Nothing lost** — the folder, the open files, the panels and their sizes come back on the next start; a file you had not saved when the app closed comes back too, still marked unsaved.
+
+**The GIT mode.** On the left, the local branches (● the one you are on), the remote ones, the tags and the stashes: a click shows the commit, a **double-click** puts you on the branch (a remote one gets a local branch that follows it), **right-click** for merge, rebase, new branch, delete, and **drag a branch onto another** to merge or rebase them. In the centre, the **commit graph** of every branch — one colour per lane, the branches and tags on their commits — and under it the **diff** of what you clicked, inline or **CÔTE À CÔTE**. On the right, the changed files, **not staged** and **staged**: a double-click moves a file across, and from a file's diff **INDEXER LE BLOC** stages only the block under the cursor (exactly what `git add -p` does). Write the message — or **✦ RÉDIGER AVEC CLAUDE** writes it from what is staged, in the language of your recent commits, and says what it cost; **RELIRE** asks Claude to look over the change first (offered, never imposed) — then **VALIDER**. The toolbar: **FETCH**, **PULL**, **PUSH** (with ↑ ↓ counts), **BRANCHE**, **STASH**, **POP** and **↶ ANNULER**, which undoes the last commit (its changes stay staged), branch change or branch deletion made here — so does saying « annule ».
+
+* **When a merge or a rebase stops on conflicts**, a banner says so and the files are listed: one opens in three panes — *la nôtre*, *la leur*, and the result to edit — with **PRENDRE LA NÔTRE / LA LEUR**, **✦ PROPOSER** (Claude's resolution, shown as a diff you apply or not), **MARQUER RÉSOLU**, then **CONTINUER** or **ABANDONNER…**.
+* **Nothing destructive without asking**: abandoning changes (new files go to the trash), deleting a branch (twice when it is not merged), a forced push (`--force-with-lease`, only offered after a push was refused), dropping a stash and abandoning a merge or a rebase all go through a red confirmation bar first.
+* **It is your own `git`**, with your configuration, credentials and SSH keys — no new dependency. Jarvis never types a password: a push that would ask for one stops at once with an explanation (use a credential helper, an SSH key in the agent, or the terminal below). Every operation is written in the **Journal**.
+* Measured: the graph of Jarvis's repository appears about 0.2 s after the click; on a 20,000-commit test repository the first 500 commits and their lanes take 0.23 s, the next ones load as you scroll.
 
 **Claude, and only Claude.** This page never goes through Gemini, the free gateway or the *AI Engine* setting: what it asks, it asks Claude (Opus, Sonnet or Haiku, chosen on the panel). Three modes:
 
@@ -390,6 +432,23 @@ Every answer says what it cost (tokens in, out, from cache). By voice, the `edit
 * a task can run `npm run …`, `npm test`, `pytest`, `git status/diff/log` without asking; in a folder without a `.venv`, installing Python packages is refused, so nothing lands in Jarvis's own environment.
 
 The voice prompt got lighter at the same time: the list of capabilities sent with every conversation now names the tools instead of repeating their descriptions, which the model already receives with the tools — **4,850 characters (~1,100 tokens) fewer per session.**
+
+---
+
+## 📜 Journal — everything Jarvis did on this computer
+
+**Journal** in the navigation column lists every action Jarvis took: each voice tool it ran, each step of an agent (Bash, Write, Edit…), each command sent from the phone. Every line says **who asked** — *Voix*, *Écrit* (typed), *Téléphone*, *Agent* or *Fenêtre* (a message the window sent by itself) — what it touched, how long it took and whether it worked.
+
+* **The frise** — the period on one lane per source, one tick per action, red when it failed. Click a tick to open it.
+* **Filters** — today, 7 days, 30 days or everything; one source; one type (files, commands, settings, messages, search, memory, projects and agents); failures only; and a search over tools, arguments and results.
+* **The detail** — the arguments, the first 300 characters of the result, the agent job it belonged to.
+* **↶ ANNULER CETTE ACTION** — only on the action at the top of the undo stack: it does exactly what saying « annule » does. The stack unwinds in order and starts empty at each launch, so older lines say why they can no longer be undone.
+* **EXPORTER…** — the lines on screen, as CSV (opens in a spreadsheet) or JSON.
+* **Garder…** — how long lines are kept: 30 days, **90 days** (default), 6 months or a year (`"journal_days"` in `config/api_keys.json`). Older lines are removed at each launch.
+
+**No secret is written.** A field named like a password, key or token is masked whatever it holds; a value shaped like one (`sk-…`, a long hex or base64 string, `password: …`, `--token=…`, `user:pass@` in a URL, `Bearer …`) is masked wherever it appears; message bodies are cut to 80 characters. What a fact says stays in the memory: `save_memory` is journaled with its category and key only. Limit: a password the model types into a window with `computer_control` looks like any other text and is cut, not masked.
+
+It costs no token: one line appended to `memory/journal/<YYYY-MM>.jsonl` per action, nothing sent anywhere, no voice tool. The journal is in the **MES DONNÉES** export and erased by **TOUT EFFACER**.
 
 ---
 
@@ -593,7 +652,9 @@ A specialist's shell access is an allowlist, and a space can only add **named pr
 Mark LV/
 ├── main.py                   # Core loop — Gemini Live session, audio I/O, viseme extraction, tool dispatch
 ├── ui.py                     # PyQt6 HUD — avatar canvas, waveform, log panel, settings drawer, camera feed
-├── ui_editor.py              # The ÉDITEUR page — tabs, colours, tree, terminal, Claude panel (loaded when opened)
+├── ui_editor.py              # The ÉDITEUR page — tabs, colours, tree, terminal tabs, PROBLÈMES, Claude panel (loaded when opened)
+├── ui_git.py                 # The ÉDITEUR's GIT mode — refs, commit graph, diffs, staging, conflicts (loaded when opened)
+├── ui_journal.py             # The JOURNAL page — frise, filters, detail, undo, export (loaded when opened)
 ├── setup.py                  # OS-aware installer (skips wrong-OS dependencies, checks your Python)
 ├── .gitignore                # Keeps your API key, TLS key and memories out of the repository
 ├── plugins/
@@ -622,8 +683,11 @@ Mark LV/
 │   ├── chiffrage.py          # Runs the chiffrage pack in a Scrum workspace (no voice tool)
 │   ├── direction.py          # Direction Projet: Scrum → DDD → chiffrage → code → deck in one job
 │   ├── agents.py             # The agent team, by voice: missions, delegation, status
-│   ├── lab.py                # LABORATOIRE: isolated labs (Docker, bubblewrap, folder) — run, compare
-│   ├── editor.py             # ÉDITEUR: files, search, terminal runs, and the Claude-only ask / edit / task
+│   ├── lab.py                # LABORATOIRE: isolated labs (Docker, bubblewrap, folder) — run, compare, serve
+│   ├── lab_templates/        # The files of the lab templates (Flask, FastAPI, React + Vite…), copied into a new lab
+│   ├── editor.py             # ÉDITEUR: files, search, terminal runs and shells (pseudo-terminal), and the Claude-only ask / edit / task
+│   ├── lsp.py                # ÉDITEUR: diagnostics — a small Language Server Protocol client, and Python's quick check
+│   ├── git_client.py         # ÉDITEUR: Git through the user's own `git` command — log, lanes, status, hunks, never a prompt
 │   └── desktop.py            # Desktop and taskbar control
 ├── skill_packs/
 │   ├── replica/              # Replica skills (MIT), copied into each project — not loaded globally
@@ -652,6 +716,8 @@ Mark LV/
 │   ├── echo.py               # Tells your voice from the assistant's own echo; self-calibrating
 │   ├── hotkey.py             # Push-to-talk chord — global on Windows, windowed fallback elsewhere
 │   ├── undo.py               # One shared undo stack — actions register how to reverse themselves
+│   ├── journal.py            # The action journal — one JSONL line per action, secrets masked
+│   ├── geo.py                # Places on the globe — locate a town, find names in a text, coastlines
 │   ├── confirm.py            # Irreversible-action gate — the token is issued by the UI, not the model
 │   ├── audio_devices.py      # Microphone / speaker list — filtered, measured, resolved by name
 │   ├── plugin_loader.py      # Plugin engine — discovery, validation, crash isolation
@@ -672,6 +738,7 @@ Mark LV/
 | `config/fonts/CormorantGaramond-*.ttf` | [Cormorant Garamond](https://fonts.google.com/specimen/Cormorant+Garamond) — the Cormorant Project Authors | SIL Open Font License 1.1 |
 | `config/fonts/Inter-*.ttf` | [Inter](https://fonts.google.com/specimen/Inter) — the Inter Project Authors | SIL Open Font License 1.1 |
 | `config/fonts/Rajdhani-*.ttf` | [Rajdhani](https://fonts.google.com/specimen/Rajdhani) — Indian Type Foundry | SIL Open Font License 1.1 |
+| `config/geo/coast.json`, `config/geo/places.json` | [Natural Earth](https://www.naturalearthdata.com) 1:110m coastlines and 1:10m populated places, converted by `config/geo/build_geo.py` — Made with Natural Earth | Public domain |
 
 ---
 
@@ -688,9 +755,16 @@ Everything stays on your machine. There is no MARK server, no telemetry and no a
 | What the assistant remembers about you | `memory/long_term.json` | Delete a fact in **GRAPHE MÉMOIRE** (its block → SUPPRIMER CE SOUVENIR). |
 | Saved conversations (summaries), the links you drew, where the blocks sit | `memory/memory_graph.json` | Delete one in **GRAPHE MÉMOIRE**; the previous file is kept once as `memory/memory_graph.backup.json`. |
 | What was said in each saved conversation | `memory/conversations/` | One file per conversation, deleted with its block in **GRAPHE MÉMOIRE**. |
+| What Jarvis did: tools, agent steps, phone commands | `memory/journal/` | One file per month, secrets masked. Kept 90 days by default (**JOURNAL → Garder…**). |
 | Labs: their scripts, packages and run history | `Documents/JARVIS/labs/` | Outside the project folder. **SUPPRIMER** on a lab deletes its folder. |
 | ÉDITEUR: the folder and files open, recent folders, the terminal's last commands | `config/editor.json` | Rewritten as you work; delete it to start afresh. |
 | ÉDITEUR: code you had not saved when the app closed | `config/editor_unsaved.json` | Read and emptied at the next start, when the buffers come back. The code you send to Claude goes to Anthropic like any other Claude request. |
+
+**MES DONNÉES** (top bar of **GRAPHE MÉMOIRE**) is the right of access and the right to erasure:
+
+* **EXPORTER MES DONNÉES** writes `Documents/JARVIS/mes-donnees-<date>.zip`: a `LISEZ-MOI.html` that opens in any browser (the facts, every conversation with its sentences, the links), and the raw files (`long_term.json`, `memory_graph.json`, `conversations/`, the token counters, the settings). Never a secret: every setting whose name looks like a key, a token, a password or a certificate is left out.
+* **TOUT EFFACER…** asks twice: a warning that offers the export first, then the word `EFFACER` typed by hand. It deletes the facts, every conversation and its sentences, the links, the action journal, the token counters — and the backups, or it would not be an erasure. Jarvis starts a new, empty conversation. Said aloud (« efface tout ce que tu sais »), it goes through the on-screen confirmation the model cannot press.
+* The panel also lists where else Jarvis writes for you (course syntheses, labs, `Documents/JARVIS`, the Éditeur's state) — your documents, neither exported nor erased from there — and says plainly what it cannot erase: what was already sent to Gemini and Claude, with links to Google's and Anthropic's privacy policies.
 
 Those inside the project folder are listed in `.gitignore`, so a fork or a pull request cannot leak them by accident. **If you have already committed `config/api_keys.json` anywhere public, revoke that key** at [aistudio.google.com](https://aistudio.google.com/app/apikey) and generate a new one — removing the file in a later commit does not remove it from the history.
 

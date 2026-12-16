@@ -36,7 +36,7 @@ from PyQt6.QtCore import (
 from PyQt6.QtGui import (
     QBrush, QColor, QConicalGradient, QCursor, QDragEnterEvent, QDropEvent, QFont,
     QFontDatabase, QFontMetricsF, QIcon, QKeySequence, QTextBlockFormat,
-    QTextCharFormat, QLinearGradient, QPainter, QPainterPath, QPainterPathStroker,
+    QTextCharFormat, QTextCursor, QLinearGradient, QPainter, QPainterPath, QPainterPathStroker,
     QPalette, QPen, QPixmap, QPolygonF, QRadialGradient, QShortcut, QDesktopServices,
 )
 # Video playback for the HUD. Part of PyQt6, so it costs no new dependency —
@@ -55,7 +55,7 @@ except Exception as _e:            # noqa: BLE001 - reported, never fatal
 from PyQt6.QtWidgets import (
     QApplication, QButtonGroup, QComboBox, QFileDialog, QFrame, QGridLayout,
     QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QLineEdit,
-    QMainWindow, QPushButton, QScrollArea, QSizePolicy, QSplitter,
+    QMainWindow, QMenu, QPushButton, QScrollArea, QSizePolicy, QSplitter,
     QGraphicsItem, QGraphicsObject, QGraphicsOpacityEffect, QGraphicsPathItem,
     QGraphicsScene, QGraphicsView,
     QStackedWidget, QTextEdit, QPlainTextEdit, QVBoxLayout, QWidget, QProgressBar,
@@ -403,11 +403,30 @@ def _ico_graph(p: QPainter) -> None:
         p.drawEllipse(QPointF(x, y), r, r)
 
 
+def _ico_branch(p: QPainter) -> None:
+    """A branch leaving a line of commits: Git (the Éditeur's GIT mode)."""
+    r = 0.09
+    for x, y in ((0.32, 0.20), (0.32, 0.80), (0.70, 0.32)):
+        p.drawEllipse(QPointF(x, y), r, r)
+    _ico_lines(p, (0.32, 0.20 + r, 0.32, 0.80 - r))
+    path = QPainterPath(QPointF(0.70, 0.32 + r))
+    path.cubicTo(QPointF(0.70, 0.56), QPointF(0.34, 0.50), QPointF(0.33, 0.68))
+    p.drawPath(path)
+
+
 def _ico_flask(p: QPainter) -> None:
     """An Erlenmeyer flask, a line of liquid in it: the lab."""
     p.drawPolygon(QPointF(0.40, 0.16), QPointF(0.60, 0.16), QPointF(0.60, 0.40),
                   QPointF(0.84, 0.84), QPointF(0.16, 0.84), QPointF(0.40, 0.40))
     _ico_lines(p, (0.34, 0.16, 0.66, 0.16), (0.28, 0.62, 0.72, 0.62))
+
+
+def _ico_journal(p: QPainter) -> None:
+    """A page of dated lines: the action journal."""
+    p.drawRoundedRect(QRectF(0.20, 0.12, 0.60, 0.76), 0.08, 0.08)
+    for y in (0.34, 0.50, 0.66):
+        p.drawEllipse(QPointF(0.33, y), 0.025, 0.025)
+    _ico_lines(p, (0.42, 0.34, 0.68, 0.34), (0.42, 0.50, 0.68, 0.50), (0.42, 0.66, 0.60, 0.66))
 
 
 def _ico_robot(p: QPainter) -> None:
@@ -435,7 +454,9 @@ _ICONS = {
                            p.drawRoundedRect(QRectF(0.70, 0.50, 0.14, 0.28), 0.05, 0.05)),
     "database": _ico_database,
     "graph":    _ico_graph,
+    "branch":   _ico_branch,
     "flask":    _ico_flask,
+    "journal":  _ico_journal,
     # The editor (ui_editor.py): its line in the column, and its explorer's tools.
     "code":     lambda p: _ico_lines(p, (0.34, 0.28, 0.14, 0.5), (0.14, 0.5, 0.34, 0.72),
                                      (0.66, 0.28, 0.86, 0.5), (0.86, 0.5, 0.66, 0.72),
@@ -787,6 +808,22 @@ class _SysMetrics:
 
 _metrics = _SysMetrics()
 
+def _qpolygon(xy) -> QPolygonF:
+    """A QPolygonF filled straight from an (n, 2) numpy array of float64,
+    without making a QPointF per point: ~1 ms saved a frame on the globe's
+    coastlines. Qt stores a QPolygonF as n pairs of qreal, which is a double
+    on every desktop build of Qt."""
+    import numpy as np
+    n = len(xy)
+    poly = QPolygonF()
+    poly.resize(n)
+    if n:
+        buf = poly.data()
+        buf.setsize(n * 16)
+        np.frombuffer(buf, dtype=np.float64).reshape(n, 2)[:] = xy
+    return poly
+
+
 class HudCanvas(QWidget):
     """The centre of the window: the assistant, drawn as a holographic core.
 
@@ -847,9 +884,225 @@ class HudCanvas(QWidget):
         # push_levels(). None means "no schedule; use the plain level".
         self._levels = None
 
+        # The Earth (#7): the coastlines as 3D unit vectors, read on a thread
+        # (core/geo.py, ~100 ms) and drawn once they are there; a place lit
+        # up or a route between two, for SHOW_S seconds; and the turn that
+        # brings it in front of the user.
+        self._coast = None                  # (V (N, 3), joined (N-1,) bool)
+        self._place: dict | None = None     # {"place", "v", "kind", "t0", "until"}
+        self._route: dict | None = None     # {"a", "b", "arc" (M, 3), "kind", "t0", "until"}
+        self._turn: tuple | None = None     # (from sweep, by degrees, start, duration)
+        self._hold_until = 0.0              # the globe stays still until then
+        self.reduce_motion = False          # the window's « Réduire les animations »
+        threading.Thread(target=self._load_coast, daemon=True, name="hud-coast").start()
+
         self._tmr = QTimer(self)
         self._tmr.timeout.connect(self._step)
         self._tmr.start(16)
+
+    # ── the Earth (#7) ───────────────────────────────────────────────────────
+    SHOW_S = 20.0         # how long a place or a route stays lit
+    TURN_S = 1.2          # how long the globe takes to bring it in front
+
+    def _load_coast(self) -> None:
+        try:
+            import numpy as np
+            from core import geo
+            V, starts = geo.coast_vectors()
+            joined = np.ones(max(0, len(V) - 1), dtype=bool)
+            joined[starts[1:] - 1] = False      # no segment from one line to the next
+            self._coast = (V, joined)           # one assignment: the paint sees all or nothing
+        except Exception as e:                  # noqa: BLE001 — the globe stays a plain wireframe
+            print(f"[HUD] Coastlines unavailable: {e}")
+
+    def _turn_to(self, lon: float) -> None:
+        """Turn the globe, the short way round, so longitude `lon` faces the
+        user; then hold it there while the place is shown."""
+        now = time.time()
+        target = (-lon) % 360.0
+        delta = ((target - self._sweep + 540.0) % 360.0) - 180.0
+        self._turn = (self._sweep, delta, now, 0.0 if self.reduce_motion else self.TURN_S)
+        self._hold_until = now + self.SHOW_S
+
+    def show_place(self, place, kind: str = "") -> None:
+        """Light `place` (a core.geo.Place) with its name, and turn to it."""
+        from core import geo
+        now = time.time()
+        self._route = None
+        self._place = {"place": place, "v": geo.vector(place.lat, place.lon), "kind": kind,
+                       "t0": now, "until": now + self.SHOW_S}
+        self._turn_to(place.lon)
+        self.update()
+
+    def show_route(self, a, b, kind: str = "") -> None:
+        """An arc from place `a` to place `b` along the great circle, drawn
+        as it goes, both ends named; the globe turns to its middle."""
+        import numpy as np
+        from core import geo
+        va, vb = geo.vector(a.lat, a.lon), geo.vector(b.lat, b.lon)
+        omega = math.acos(max(-1.0, min(1.0, float(va @ vb))))
+        ts = np.linspace(0.0, 1.0, 64)
+        if omega < 1e-6:
+            arc = np.repeat(va[None, :], len(ts), axis=0)
+        else:
+            arc = (np.sin((1 - ts) * omega)[:, None] * va
+                   + np.sin(ts * omega)[:, None] * vb) / math.sin(omega)
+        # Lifted off the surface in its middle, so it reads as a flight.
+        arc *= (1.0 + 0.10 * np.sin(ts * math.pi))[:, None]
+        mid = arc[len(arc) // 2]
+        now = time.time()
+        self._place = None
+        self._route = {"a": a, "b": b, "va": va, "vb": vb, "arc": arc, "kind": kind,
+                       "t0": now, "until": now + self.SHOW_S}
+        self._turn_to(math.degrees(math.atan2(mid[0], mid[2])))
+        self.update()
+
+    def _screen(self, V, cx: float, cy: float, r: float):
+        """Unit vectors (N, 3) of the unturned globe → screen x, screen y and
+        depth (> 0 faces the user), after the turn (_sweep) and the tilt."""
+        s, t = math.radians(self._sweep), math.radians(self._TILT)
+        cs, ss, ct, st = math.cos(s), math.sin(s), math.cos(t), math.sin(t)
+        x = V[:, 0] * cs + V[:, 2] * ss
+        z = V[:, 2] * cs - V[:, 0] * ss
+        y = V[:, 1]
+        return cx + x * r, cy - (y * ct - z * st) * r, y * st + z * ct
+
+    def _paint_coast(self, p: QPainter, cx: float, cy: float, r: float) -> None:
+        """The coastlines on the side facing the user only."""
+        coast = self._coast
+        if coast is None:
+            return
+        import numpy as np
+        V, joined = coast
+        X, Y, D = self._screen(V, cx, cy, r)
+        dim = 0.5 if self.muted else 1.0
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        # A cosmetic pen (1 device pixel, never scaled): Qt draws it with its
+        # fast line rasteriser. A 1.25 px pen goes through the full path
+        # stroker instead — measured 9 ms a frame for these ~1 400 segments,
+        # against 0.4 ms.
+        pen = QPen(qcol(C.PRI, int(215 * dim)), 1.0)
+        pen.setCosmetic(True)
+        p.setPen(pen)
+        self._draw_runs(p, np.column_stack((X, Y)), joined & (D[:-1] > 0) & (D[1:] > 0))
+
+    @staticmethod
+    def _draw_runs(p: QPainter, XY, seg) -> None:
+        """Draw the segments i → i+1 of the points XY (n, 2) for which
+        seg[i] is True, each run of consecutive ones as one polyline."""
+        import numpy as np
+        if not seg.any():
+            return
+        edges = np.flatnonzero(np.diff(np.concatenate(([0], seg.view(np.int8), [0]))))
+        for a, b in zip(edges[0::2].tolist(), edges[1::2].tolist()):
+            p.drawPolyline(_qpolygon(XY[a:b + 1]))
+
+    def _fade(self, shown: dict, now: float) -> float:
+        """0 → 1 over the first 0.3 s, back to 0 over the last second."""
+        return max(0.0, min(1.0, (now - shown["t0"]) / 0.3, shown["until"] - now))
+
+    def _paint_mark(self, p: QPainter, x: float, y: float, depth: float, alpha: float,
+                    label: str, kind: str, now: float, r: float, left: bool = False) -> None:
+        """A lit point: a ring that keeps opening, the dot, and its name in a
+        tag beside it (not while the point is behind the globe)."""
+        if depth < 0:
+            alpha *= 0.30
+        col = QColor(C.ACC2)
+        k = (now * 0.8) % 1.0
+        ring = QColor(col)
+        ring.setAlphaF(alpha * (1.0 - k) * 0.9)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        pen = QPen(ring, 1.0)
+        pen.setCosmetic(True)               # the fast thin-line path (see _paint_coast)
+        p.setPen(pen)
+        p.drawEllipse(QPointF(x, y), 4 + 14 * k, 4 + 14 * k)
+        dot = QColor(col)
+        dot.setAlphaF(alpha)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(dot)
+        p.drawEllipse(QPointF(x, y), 4.2, 4.2)
+        p.setBrush(qcol(C.WHITE, int(255 * alpha)))
+        p.drawEllipse(QPointF(x, y), 1.6, 1.6)
+        if depth < 0 or not label:
+            return
+        f = _display(8, QFont.Weight.Bold)
+        f.setPixelSize(max(11, int(r * 0.075)))
+        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.2)
+        fk = _display(7, QFont.Weight.DemiBold)
+        fk.setPixelSize(max(9, int(r * 0.05)))
+        fk.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.4)
+        fm, fmk = QFontMetricsF(f), QFontMetricsF(fk)
+        w = max(fm.horizontalAdvance(label), fmk.horizontalAdvance(kind) if kind else 0) + 18
+        h = fm.height() + (fmk.height() if kind else 0) + 8
+        gap = 16
+        left = left or x + gap + w > self.width() - 6
+        bx = x - gap - w if left else x + gap
+        box = QRectF(bx, y - h / 2, w, h)
+        line = QColor(col)
+        line.setAlphaF(alpha * 0.8)
+        p.setPen(QPen(line, 1))
+        p.drawLine(QPointF(x + (-5 if left else 5), y), QPointF(box.right() if left else box.left(), y))
+        p.setBrush(qcol(C.PANEL, int(225 * alpha)))
+        p.drawRoundedRect(box, 5, 5)
+        ty = box.top() + 4
+        if kind:
+            p.setFont(fk)
+            p.setPen(qcol(C.ACC2, int(255 * alpha)))
+            p.drawText(QRectF(box.left() + 9, ty, w, fmk.height()), Qt.AlignmentFlag.AlignVCenter, kind)
+            ty += fmk.height()
+        p.setFont(f)
+        p.setPen(qcol(C.WHITE, int(255 * alpha)))
+        p.drawText(QRectF(box.left() + 9, ty, w, fm.height()), Qt.AlignmentFlag.AlignVCenter, label)
+
+    def _paint_places(self, p: QPainter, cx: float, cy: float, r: float) -> None:
+        """The place or the route being shown, if any."""
+        import numpy as np
+        now = time.time()
+        if self._place is not None:
+            sh = self._place
+            if now >= sh["until"]:
+                self._place = None
+            else:
+                X, Y, D = self._screen(sh["v"][None, :], cx, cy, r)
+                self._paint_mark(p, X[0], Y[0], D[0], self._fade(sh, now),
+                                 sh["place"].label.upper(), sh["kind"].upper(), now, r)
+        if self._route is not None:
+            sh = self._route
+            if now >= sh["until"]:
+                self._route = None
+                return
+            alpha = self._fade(sh, now)
+            arc = sh["arc"]
+            n = max(2, int(len(arc) * min(1.0, (now - sh["t0"]) / 1.4)))   # drawn as it goes
+            X, Y, D = self._screen(arc[:n], cx, cy, r)
+            path, pen_down = QPainterPath(), False
+            for x, y, d in zip(X.tolist(), Y.tolist(), D.tolist()):
+                # Above the surface, so a point just behind the rim still shows.
+                if d <= -0.15:
+                    pen_down = False
+                elif pen_down:
+                    path.lineTo(x, y)
+                else:
+                    path.moveTo(x, y)
+                    pen_down = True
+            # Two thin lines a pixel apart read as one 2 px line, and stay on
+            # Qt's fast thin-line path (a real 2 px pen costs ~2 ms a frame).
+            col = QColor(C.ACC2)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            for dy, a in ((1.0, 0.45), (0.0, 1.0)):
+                col.setAlphaF(alpha * a)
+                pen = QPen(col, 1.0)
+                pen.setCosmetic(True)
+                p.setPen(pen)
+                p.drawPath(path.translated(0, dy))
+            ends = self._screen(np.stack([sh["va"], sh["vb"]]), cx, cy, r)
+            xa, xb = float(ends[0][0]), float(ends[0][1])
+            for i, (pl, left) in enumerate(((sh["a"], xa < xb), (sh["b"], xb <= xa))):
+                if i == 1 and n < len(arc):
+                    continue                    # the far end lights when the arc reaches it
+                kind = sh["kind"].upper() if i == 0 else ""
+                self._paint_mark(p, float(ends[0][i]), float(ends[1][i]), float(ends[2][i]),
+                                 alpha, pl.label.upper(), kind, now, r, left=left)
 
     def push_levels(self, levels, hop: float, at: float) -> None:
         """Thread-safe: a schedule of 20 ms loudness values for speech that is
@@ -945,7 +1198,15 @@ class HudCanvas(QWidget):
         want_s, want_o = self._rates()
         self._rate_s += (want_s - self._rate_s) * 0.06
         self._rate_o += (want_o - self._rate_o) * 0.06
-        self._sweep = (self._sweep + dt * self._rate_s) % 360.0
+        if self._turn is not None:
+            # Turning to a place (#7): eased in and out, the short way round.
+            a0, delta, t0, dur = self._turn
+            k = 1.0 if dur <= 0 else min(1.0, (now - t0) / dur)
+            self._sweep = (a0 + delta * (k * k * (3.0 - 2.0 * k))) % 360.0
+            if k >= 1.0:
+                self._turn = None
+        elif now >= self._hold_until:
+            self._sweep = (self._sweep + dt * self._rate_s) % 360.0
         self._orbit = (self._orbit + dt * self._rate_o) % 360.0
 
         self._blink_tick += 1
@@ -961,7 +1222,8 @@ class HudCanvas(QWidget):
         # idle drops to ~12 Hz, which the globe's slow turn does not need more
         # than, so a quiet HUD stops pinning a CPU core.
         self._paint_tick = (self._paint_tick + 1) % 30
-        active = self.speaking or amp > 0.02 or self._working()
+        active = (self.speaking or amp > 0.02 or self._working() or self._turn is not None
+                  or self._place is not None or self._route is not None)
         if _blinked or (self._paint_tick % 2 == 0 if active
                         else self._paint_tick % 5 == 0):
             # Nothing is on screen when the window is hidden or minimised, so
@@ -1185,24 +1447,34 @@ class HudCanvas(QWidget):
             return "LISTENING", C.GREEN
         return self.state, C.TEXT_MED
 
+    _MERIDIANS = None     # (V (6 × 49, 3), joined), built on first use
+
     def _paint_meridians(self, p: QPainter, cx: float, cy: float, r: float) -> None:
-        """The globe's meridians, turned by _sweep: six great circles through
-        the poles, the halves behind the globe fainter than those in front."""
+        """The globe's meridians, turned by _sweep like the coastlines: six
+        great circles through the poles, the halves behind the globe fainter
+        than those in front. The circles are unit vectors made once and
+        turned with numpy (#7): 1.3 ms a frame in plain Python before."""
+        import numpy as np
+        if HudCanvas._MERIDIANS is None:
+            t = np.arange(49) * (math.pi / 24)          # 48 steps, closed: point 48 = point 0
+            rows = []
+            for k in range(6):
+                lon = math.radians(k * 30.0)
+                rows.append(np.stack([np.cos(t) * math.sin(lon), np.sin(t),
+                                      np.cos(t) * math.cos(lon)], axis=1))
+            joined = np.ones(6 * 49 - 1, dtype=bool)
+            joined[48::49] = False                      # no segment between two circles
+            HudCanvas._MERIDIANS = (np.concatenate(rows), joined)
+        V, joined = HudCanvas._MERIDIANS
+        X, Y, D = self._screen(V, cx, cy, r)
+        XY = np.column_stack((X, Y))
+        front = (D[:-1] + D[1:]) >= 0                   # the same rule as _wire
         dim = 0.5 if self.muted else 1.0
-        fronts, backs = QPainterPath(), QPainterPath()
-        for k in range(6):
-            lon = math.radians(self._sweep + k * 30.0)
-            sl, cl = math.sin(lon), math.cos(lon)
-            pts = [self._point(cx, cy, r, math.cos(t) * sl, math.sin(t), math.cos(t) * cl)
-                   for t in (i * math.pi / 24 for i in range(48))]
-            front, back = self._wire(pts)
-            fronts.addPath(front)
-            backs.addPath(back)
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(QPen(qcol(C.PRI, int(32 * dim)), 1))
-        p.drawPath(backs)
+        self._draw_runs(p, XY, joined & ~front)
         p.setPen(QPen(qcol(C.PRI, int(120 * dim)), 1))
-        p.drawPath(fronts)
+        self._draw_runs(p, XY, joined & front)
 
     def _paint_heart(self, p: QPainter, cx: float, cy: float, r: float,
                      col: QColor) -> None:
@@ -1264,24 +1536,20 @@ class HudCanvas(QWidget):
             p.setBrush(QBrush(glow))
             p.drawEllipse(QPointF(cx, cy), R0 * 1.3, R0 * 1.3)
             p.setBrush(Qt.BrushStyle.NoBrush)
+        import numpy as np
+        a = np.arange(145) * (2.0 * math.pi / 144)      # closed: point 144 = point 0
         for phase, alpha, width in ((0.0, 230, 1.5), (2.1, 90, 1.0)):
-            path = QPainterPath()
             breath = 0.007 * math.sin(t * 0.9 + phase)
-            for i in range(145):
-                a = i * (2.0 * math.pi / 144)
-                d = breath + k * (0.060 * math.sin(3 * a + t * 1.7 + phase)
-                                  + 0.035 * math.sin(5 * a - t * 2.3)
-                                  + 0.020 * math.sin(9 * a + t * 3.1 + phase))
-                x, y = cx + R0 * (1 + d) * math.cos(a), cy + R0 * (1 + d) * math.sin(a)
-                if i == 0:
-                    path.moveTo(x, y)
-                else:
-                    path.lineTo(x, y)
+            d = breath + k * (0.060 * np.sin(3 * a + t * 1.7 + phase)
+                              + 0.035 * np.sin(5 * a - t * 2.3)
+                              + 0.020 * np.sin(9 * a + t * 3.1 + phase))
+            rad = R0 * (1 + d)
+            ring = _qpolygon(np.column_stack((cx + rad * np.cos(a), cy + rad * np.sin(a))))
             # Quiet at rest so the globe reads first; bright with the sound.
             c = QColor(col)
             c.setAlpha(int(alpha * (0.45 + 0.55 * k) * (0.6 if self.muted else 1.0)))
             p.setPen(QPen(c, width))
-            p.drawPath(path)
+            p.drawPolyline(ring)
 
     def _paint_status(self, p: QPainter, cx: float, cy: float, r: float,
                       label: str, col: QColor) -> None:
@@ -1327,11 +1595,265 @@ class HudCanvas(QWidget):
         col = QColor(hexcol)
         self._paint_heart(p, cx, cy, r, col)
         self._paint_meridians(p, cx, cy, r)
+        self._paint_coast(p, cx, cy, r)
         p.drawPixmap(0, 0, self._names)
         self._paint_voice(p, cx, cy, r, col)
         self._paint_satellites(p, cx, cy, r, col)
+        self._paint_places(p, cx, cy, r)
         self._paint_status(p, cx, cy, r, label, col)
         p.end()   # end deterministically so the backing store never flushes an active painter
+
+
+def _tail_lines(fm: QFontMetricsF, text: str, width: float, max_lines: int) -> list[str]:
+    """The END of `text` in at most `max_lines` lines of `width`, as subtitles
+    show it: the last words. Lines are filled from the last word backwards;
+    the first line opens on … when earlier words did not fit."""
+    words = text.split()
+
+    def line_ending_at(end: int, room: float) -> int:
+        """Index of the first word of the line that ends before words[end]."""
+        start = end - 1
+        while start > 0 and fm.horizontalAdvance(" ".join(words[start - 1:end])) <= room:
+            start -= 1
+        return start
+
+    lines: list[str] = []
+    end = len(words)
+    while end > 0 and len(lines) < max_lines:
+        start = line_ending_at(end, width)
+        if start > 0 and len(lines) == max_lines - 1:
+            # The text goes on before this line: make room for the "… ".
+            start = line_ending_at(end, width - fm.horizontalAdvance("… "))
+            lines.insert(0, "… " + " ".join(words[start:end]))
+        else:
+            lines.insert(0, " ".join(words[start:end]))
+        end = start
+    # A single word wider than the bar (a URL) keeps its end, not its start.
+    return [fm.elidedText(ln, Qt.TextElideMode.ElideLeft, width) for ln in lines]
+
+
+class _CaptionBar(QWidget):
+    """Live subtitles (AMELIORATIONS #14): what the user says and what the
+    assistant answers, word by word while it is being said.
+
+    Two lines at most — the last words — the user's in TEXT_MED, the
+    assistant's in WHITE, under a small tag saying who speaks. It fades out
+    four seconds after the sentence ends.
+
+    It is laid OVER the foot of the stage, not under it in the layout: a band
+    that came and went would resize the core at every sentence (and rebuild
+    its static layer), and one always there would take room from it in
+    silence. It lets the mouse through to what is under it."""
+
+    _LINGER_MS = 4000
+    _FADE_MS = 450
+    _PX = {"normal": 17, "large": 27}     # text size in pixels, per setting
+    _MAX_W = 980
+    _PAD_X, _PAD_Y = 18, 10
+
+    def __init__(self, stage: QWidget, assistant_name: str):
+        super().__init__(stage)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._stage = stage
+        stage.installEventFilter(self)          # follow its size
+        self.assistant_name = assistant_name
+        self._mode = "normal"
+        self._who = ""                          # "user" or "assistant"
+        self._text = ""
+        self._lines: list[str] = []
+        self._alpha = 1.0
+        self._linger = QTimer(self)
+        self._linger.setSingleShot(True)
+        self._linger.timeout.connect(self._fade_out)
+        self._fade = QVariantAnimation(self)
+        self._fade.setDuration(self._FADE_MS)
+        self._fade.setStartValue(1.0)
+        self._fade.setEndValue(0.0)
+        self._fade.valueChanged.connect(self._on_fade)
+        self._fade.finished.connect(self.clear)
+        self.hide()
+
+    # ── What main.py feeds it (through JarvisUI.caption) ────────────────────
+
+    def set_mode(self, mode: str) -> None:
+        """'normal', 'large' or 'off' (memory.config_manager.CAPTION_MODES)."""
+        self._mode = mode if mode in ("normal", "large", "off") else "normal"
+        if self._mode == "off":
+            self.clear()
+        else:
+            self._layout()
+
+    def show_caption(self, who: str, text: str, final: bool) -> None:
+        """`text` is everything `who` has said in this turn so far."""
+        if self._mode == "off":
+            return
+        text = " ".join(str(text or "").split())
+        if not text:
+            if final:
+                self._linger.start(self._LINGER_MS)
+            return
+        self._fade.stop()
+        self._alpha = 1.0
+        self._who = "user" if who == "user" else "assistant"
+        self._text = text
+        self._layout()
+        self.show()
+        self.raise_()
+        if final:
+            self._linger.start(self._LINGER_MS)
+        else:
+            self._linger.stop()
+
+    def clear(self) -> None:
+        self._linger.stop()
+        self._fade.stop()
+        self._text, self._lines = "", []
+        self.hide()
+
+    # ── Drawing ─────────────────────────────────────────────────────────────
+
+    def _fade_out(self) -> None:
+        self._fade.start()
+
+    def _on_fade(self, v) -> None:
+        self._alpha = float(v)
+        self.update()
+
+    def _text_font(self) -> QFont:
+        f = _font(12, QFont.Weight.Medium)
+        f.setPixelSize(self._PX.get(self._mode, 17))
+        return f
+
+    @staticmethod
+    def _tag_font() -> QFont:
+        return _font(7, QFont.Weight.Bold)
+
+    def eventFilter(self, obj, ev):
+        if obj is self._stage and ev.type() == QEvent.Type.Resize and self._text:
+            self._layout()
+        return False
+
+    def _layout(self) -> None:
+        """Wrap the text for the stage's width and sit on its foot."""
+        if not self._text:
+            return
+        sw, sh = self._stage.width(), self._stage.height()
+        w = int(min(self._MAX_W, max(200, sw - 40)))
+        fm = QFontMetricsF(self._text_font())
+        self._lines = _tail_lines(fm, self._text, w - 2 * self._PAD_X, 2)
+        tag_h = QFontMetricsF(self._tag_font()).height() + 4
+        h = int(2 * self._PAD_Y + tag_h + len(self._lines) * fm.lineSpacing())
+        self.setGeometry((sw - w) // 2, max(0, sh - h - 14), w, h)
+        self.update()
+
+    def paintEvent(self, _):
+        if not self._lines:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        a = max(0.0, min(1.0, self._alpha))
+        box = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        p.setPen(QPen(qcol(C.BORDER_B, int(200 * a)), 1))
+        p.setBrush(qcol(C.PANEL, int(225 * a)))
+        p.drawRoundedRect(box, 10, 10)
+
+        user = self._who == "user"
+        tf = self._tag_font()
+        p.setFont(tf)
+        p.setPen(qcol(C.TEXT_DIM if user else C.PRI, int(255 * a)))
+        tfm = QFontMetricsF(tf)
+        y = self._PAD_Y + tfm.ascent()
+        p.drawText(QPointF(self._PAD_X, y),
+                   "VOUS" if user else self.assistant_name.upper())
+
+        f = self._text_font()
+        p.setFont(f)
+        fm = QFontMetricsF(f)
+        p.setPen(qcol(C.TEXT_MED if user else C.WHITE, int(255 * a)))
+        y = self._PAD_Y + tfm.height() + 4 + fm.ascent()
+        for line in self._lines:
+            p.drawText(QPointF(self._PAD_X, y), line)
+            y += fm.lineSpacing()
+        p.end()
+
+
+class _PageTransition(QWidget):
+    """A change of page, played on two still pictures (AMELIORATIONS #10).
+
+    The page that leaves fades out; the one that arrives fades in while
+    sliding 24 px into place — or, coming back to the Command Center, its
+    cards light up one after the other, 40 ms apart. Only snapshots move:
+    an opacity effect on the live graph or editor would re-render them at
+    every frame. The real page is already in place underneath and the
+    overlay lets the mouse through, so nothing waits for the animation; it
+    removes itself at the end."""
+
+    # 180 ms, not the 220 first planned: the two snapshots take 30-50 ms
+    # before it starts, and the whole change must stay under 250 ms.
+    _MS = 180          # fade and slide of a page
+    _SHIFT = 24        # px the arriving page slides
+    _STAGGER = 40      # ms between two cards of the cascade
+    _CARD_MS = 160     # fade of one card
+    _RISE = 10         # px a card rises while it appears
+
+    def __init__(self, stack: QWidget, old: QPixmap, new: QPixmap,
+                 cards: list[QRect] | None = None):
+        super().__init__(stack)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        self.setGeometry(stack.rect())
+        self._old, self._new = old, new
+        # Each card cut out of the new picture once, not at every frame.
+        dpr = new.devicePixelRatio()
+        self._cards: list[tuple[QRect, QPixmap]] = []
+        for r in cards or []:
+            piece = new.copy(QRect(int(r.x() * dpr), int(r.y() * dpr),
+                                   int(r.width() * dpr), int(r.height() * dpr)))
+            piece.setDevicePixelRatio(dpr)
+            self._cards.append((r, piece))
+        total = self._MS
+        if self._cards:
+            total = max(total, self._STAGGER * (len(self._cards) - 1) + self._CARD_MS)
+        self._t = 0.0
+        self._ease = QEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim = QVariantAnimation(self)
+        self._anim.setStartValue(0.0)
+        self._anim.setEndValue(float(total))
+        self._anim.setDuration(total)
+        self._anim.valueChanged.connect(self._on_tick)
+        self._anim.finished.connect(self.deleteLater)
+        self.show()
+        self.raise_()
+        self._anim.start()
+
+    def _on_tick(self, v) -> None:
+        self._t = float(v)
+        self.update()
+
+    def _k(self, start: float, length: float) -> float:
+        """Eased progress, 0 → 1, of a part starting at `start` ms."""
+        x = (self._t - start) / length
+        return self._ease.valueForProgress(max(0.0, min(1.0, x)))
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.fillRect(self.rect(), qcol(C.BG))
+        k = self._k(0, self._MS)
+        if k < 1.0:
+            p.setOpacity(1.0 - k)
+            p.drawPixmap(QPointF(0, 0), self._old)
+        if not self._cards:
+            p.setOpacity(k)
+            p.drawPixmap(QPointF(self._SHIFT * (1.0 - k), 0), self._new)
+        else:
+            for i, (r, piece) in enumerate(self._cards):
+                ki = self._k(i * self._STAGGER, self._CARD_MS)
+                if ki <= 0.0:
+                    continue
+                p.setOpacity(ki)
+                p.drawPixmap(QPointF(r.x(), r.y() + self._RISE * (1.0 - ki)), piece)
+        p.end()
+
 
 class TaskBar(QWidget):
     """One line under the HUD that answers "is it still working?".
@@ -2088,12 +2610,46 @@ class LogWidget(QTextEdit):
         line) and its turns — {"who": "you" | "ai", "at": "HH:MM", "text"} —
         at the time each was said. UI thread."""
         self.clear()
+        self.setExtraSelections([])
         self._empty = True
         if note:
             self._render(note)
         for t in turns:
             who = "You" if t.get("who") == "you" else self._ai_name_lc.upper()
             self._render(f"{who}: {t.get('text', '')}", t.get("at", ""))
+
+    def focus_text(self, sentence: str, words: list[str]) -> bool:
+        """Scroll to the last line that says `sentence` and light the `words`
+        found in it (folded: case and accents ignored) — a sentence picked in
+        the memory search (#19). False when it is not in the log."""
+        from memory.memory_graph import fold_map
+        sentence = " ".join(str(sentence or "").split())
+        block = self.document().lastBlock()
+        while block.isValid() and sentence not in " ".join(block.text().split()):
+            block = block.previous()
+        if not block.isValid():
+            return False
+        text = block.text()
+        folded, origin = fold_map(text)
+        lit = QTextCharFormat()
+        lit.setBackground(QBrush(qcol(C.PRI, 70)))
+        lit.setForeground(QBrush(qcol(C.WHITE)))
+        sels = []
+        for w in words:
+            at = folded.find(w)
+            while w and at >= 0:
+                end = origin[at + len(w) - 1] + 1
+                cur = QTextCursor(block)
+                cur.setPosition(block.position() + origin[at])
+                cur.setPosition(block.position() + end, QTextCursor.MoveMode.KeepAnchor)
+                sel = QTextEdit.ExtraSelection()
+                sel.cursor, sel.format = cur, lit
+                sels.append(sel)
+                at = folded.find(w, at + len(w))
+        self.setExtraSelections(sels)
+        top = self.document().documentLayout().blockBoundingRect(block).top()
+        self.verticalScrollBar().setValue(max(0, int(top) - 24))
+        return True
 
     def _parse(self, text: str) -> tuple[str, str]:
         """(who, message) — who is you, ai, file, err or sys."""
@@ -2616,11 +3172,13 @@ class HueWheel(QWidget):
 class CustomizeOverlay(QWidget):
     """Floating overlay — change assistant name, user name, UI colour and voice."""
 
-    saved = pyqtSignal(str, str, str, str)   # assistant_name, user_name, ui_color, voice
-    _OW, _OH = 400, 588
+    # assistant_name, user_name, ui_color, voice, persona, reduce_motion
+    saved = pyqtSignal(str, str, str, str, str, bool)
+    _OW, _OH = 420, 676
 
     def __init__(self, assistant_name="JARVIS", user_name="",
-                 ui_color=DEFAULT_UI_COLOR, voice="", parent=None):
+                 ui_color=DEFAULT_UI_COLOR, voice="", persona_key="standard",
+                 reduce_motion=False, parent=None):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(f"""
@@ -2692,6 +3250,28 @@ class CustomizeOverlay(QWidget):
         lay.addLayout(voice_row)
         self._refresh_voice_btns()
 
+        # ── Response persona (#15) — applied without cutting the conversation
+        from core import persona as _persona
+        lay.addSpacing(4)
+        lay.addWidget(_lbl("STYLE DES RÉPONSES", 8, color=C.TEXT_DIM,
+                            align=Qt.AlignmentFlag.AlignLeft))
+        self._sel_persona = persona_key if persona_key in _persona.PERSONAS else "standard"
+        self._persona_btns: dict[str, QPushButton] = {}
+        persona_row = QHBoxLayout(); persona_row.setSpacing(4)
+        for key, (lbl, rule) in _persona.PERSONAS.items():
+            # Short names on the pills, the full one and the rule in the tip.
+            b = QPushButton(lbl.split(" ")[0])
+            b.setCheckable(True)
+            b.setFixedHeight(28)
+            b.setFont(_font(8, QFont.Weight.Bold))
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setToolTip(f"{lbl} — {rule}" if rule else f"{lbl} — le style habituel")
+            b.clicked.connect(lambda _=False, k=key: self._on_persona_pick(k))
+            self._persona_btns[key] = b
+            persona_row.addWidget(b)
+        lay.addLayout(persona_row)
+        self._refresh_persona_btns()
+
         # ── UI colour — colour wheel ─────────────────────────────────────────
         lay.addSpacing(4)
         clr_hdr = QHBoxLayout()
@@ -2732,6 +3312,19 @@ class CustomizeOverlay(QWidget):
         self._hex_input.textEdited.connect(self._on_hex_edited)
         lay.addWidget(self._hex_input)
 
+        # ── Reduce motion (#10): pages change at once, no cascade ───────────
+        lay.addSpacing(4)
+        self._reduce_motion = bool(reduce_motion)
+        self._motion_btn = QPushButton()
+        self._motion_btn.setFixedHeight(28)
+        self._motion_btn.setFont(_font(8, QFont.Weight.Bold))
+        self._motion_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._motion_btn.setToolTip("Les pages changent d'un coup, sans glissement "
+                                    "ni fondu, et les cartes s'affichent ensemble.")
+        self._motion_btn.clicked.connect(self._toggle_motion)
+        lay.addWidget(self._motion_btn)
+        self._refresh_motion_btn()
+
         lay.addSpacing(6)
         btn_row = QHBoxLayout(); btn_row.setSpacing(8)
 
@@ -2769,22 +3362,43 @@ class CustomizeOverlay(QWidget):
         self._sel_voice = name
         self._refresh_voice_btns()
 
+    @staticmethod
+    def _pill_style(on: bool) -> str:
+        if on:
+            return f"""
+                QPushButton {{ background: {C.PRI_GHO}; color: {C.PRI};
+                    border: 1px solid {C.PRI}; border-radius: 3px; }}
+            """
+        return f"""
+            QPushButton {{ background: transparent; color: {C.TEXT_MED};
+                border: 1px solid {C.BORDER}; border-radius: 3px; }}
+            QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
+        """
+
     def _refresh_voice_btns(self):
         """Highlight the selected voice pill; dim the rest."""
         for name, b in self._voice_btns.items():
             on = (name == self._sel_voice)
             b.setChecked(on)
-            if on:
-                b.setStyleSheet(f"""
-                    QPushButton {{ background: {C.PRI_GHO}; color: {C.PRI};
-                        border: 1px solid {C.PRI}; border-radius: 3px; }}
-                """)
-            else:
-                b.setStyleSheet(f"""
-                    QPushButton {{ background: transparent; color: {C.TEXT_MED};
-                        border: 1px solid {C.BORDER}; border-radius: 3px; }}
-                    QPushButton:hover {{ color: {C.TEXT}; border-color: {C.BORDER_B}; }}
-                """)
+            b.setStyleSheet(self._pill_style(on))
+
+    def _on_persona_pick(self, key: str):
+        self._sel_persona = key
+        self._refresh_persona_btns()
+
+    def _refresh_persona_btns(self):
+        for key, b in self._persona_btns.items():
+            b.setChecked(key == self._sel_persona)
+            b.setStyleSheet(self._pill_style(key == self._sel_persona))
+
+    def _toggle_motion(self):
+        self._reduce_motion = not self._reduce_motion
+        self._refresh_motion_btn()
+
+    def _refresh_motion_btn(self):
+        on = self._reduce_motion
+        self._motion_btn.setText("RÉDUIRE LES ANIMATIONS : " + ("OUI" if on else "NON"))
+        self._motion_btn.setStyleSheet(self._pill_style(on))
 
     # ── colour flow ──────────────────────────────────────────────────────────
     def _set_color(self, hx: str, update_wheel: bool = True, preview: bool = True):
@@ -2827,7 +3441,8 @@ class CustomizeOverlay(QWidget):
     def _save(self):
         name = self._name_input.text().strip() or "JARVIS"
         user = self._user_input.text().strip()
-        self.saved.emit(name, user, self._sel_color or DEFAULT_UI_COLOR, self._sel_voice)
+        self.saved.emit(name, user, self._sel_color or DEFAULT_UI_COLOR, self._sel_voice,
+                        self._sel_persona, self._reduce_motion)
         self.hide()
 
 
@@ -3042,6 +3657,266 @@ class ConfirmBanner(_HudOverlay):
         # safe answer wins.
         no.setDefault(True)
         no.setFocus()
+
+
+class MyDataOverlay(_HudOverlay):
+    """MES DONNÉES (AMELIORATIONS #24): the right of access and the right to
+    erasure. Export everything Jarvis keeps about the user in one readable
+    archive, or erase it all — in two steps, the second asking for the word
+    EFFACER typed by hand. Says where else Jarvis writes, and honestly what
+    erasing here cannot reach. memory/my_data.py does the work, off the UI
+    thread."""
+
+    erased = pyqtSignal(dict)            # erase_all() finished: the window refreshes
+    _done = pyqtSignal(str, object)      # (what, its result or the exception) from a worker
+    _OW = 560
+    _WORD = "EFFACER"
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        from memory import my_data
+        self._api = my_data
+        self._folder: Path | None = None
+        self.setObjectName("MyData")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"QWidget#MyData {{ background: {C.OVERLAY}; "
+                           f"border: 1px solid {C.BORDER_B}; border-radius: 8px; }}")
+        self.setFixedWidth(self._OW)
+        self._done.connect(self._on_done)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setStyleSheet(f"""
+            QScrollArea {{ background: transparent; border: none; }}
+            QScrollBar:vertical {{ background: transparent; width: 6px; }}
+            QScrollBar::handle:vertical {{ background: {C.BORDER_B}; border-radius: 3px; }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+        """)
+        body = QWidget()
+        body.setObjectName("MyDataBody")
+        body.setStyleSheet("QWidget#MyDataBody { background: transparent; }")
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(24, 18, 24, 20)
+        lay.setSpacing(8)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(1, 1, 1, 1)
+        outer.addWidget(scroll)
+        scroll.setWidget(body)
+        self._scroll = scroll
+
+        head = QHBoxLayout()
+        title = _caps(12, C.PRI, spacing=2.4)
+        title.setText("MES DONNÉES")
+        head.addWidget(title)
+        head.addStretch()
+        close = QPushButton("✕")
+        close.setFixedSize(28, 28)
+        close.setCursor(Qt.CursorShape.PointingHandCursor)
+        close.setStyleSheet(f"QPushButton {{ color: {C.TEXT_DIM}; background: transparent; "
+                            f"border: none; font-size: 14px; }}"
+                            f"QPushButton:hover {{ color: {C.PRI}; }}")
+        close.clicked.connect(self.hide)
+        head.addWidget(close)
+        lay.addLayout(head)
+        self._counts = _text_label(9, C.TEXT_MED, "Lecture de la mémoire…")
+        lay.addWidget(self._counts)
+
+        def text(s: str, colour: str = C.TEXT_MED) -> QLabel:
+            lbl = _text_label(9, colour, s)
+            lbl.setWordWrap(True)
+            lay.addWidget(lbl)
+            return lbl
+
+        # ── Export ──
+        lay.addSpacing(10)
+        lay.addWidget(_section_label("EXPORTER"))
+        text("Une archive .zip dans Documents/JARVIS : un LISEZ-MOI.html qui se lit dans "
+             "n'importe quel navigateur (les faits, chaque conversation avec ses phrases, "
+             "les liens) et les fichiers bruts. Sans clé d'API ni mot de passe.")
+        row = QHBoxLayout()
+        self._export_btn = self._button("EXPORTER MES DONNÉES", self._export, C.PRI)
+        row.addWidget(self._export_btn)
+        self._open_btn = self._button("OUVRIR LE DOSSIER", self._open_folder)
+        self._open_btn.hide()
+        row.addWidget(self._open_btn)
+        row.addStretch()
+        lay.addLayout(row)
+        self._export_info = text("", C.GREEN)
+        self._export_info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._export_info.hide()
+
+        # ── Elsewhere ──
+        lay.addSpacing(10)
+        lay.addWidget(_section_label("AILLEURS SUR CET ORDINATEUR"))
+        text("Jarvis écrit aussi ces fichiers pour vous. Ni exportés ni effacés d'ici : ce "
+             "sont vos documents.", C.TEXT_DIM)
+        for label, where in my_data.elsewhere():
+            lbl = text(f"<span style='color:{C.TEXT}'>{html.escape(label)}</span><br>"
+                       f"<span style='color:{C.TEXT_DIM}'>{html.escape(str(where))}</span>")
+            lbl.setTextFormat(Qt.TextFormat.RichText)
+            lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+
+        # ── What cannot be erased from here ──
+        lay.addSpacing(10)
+        lay.addWidget(_section_label("CE QUI NE S'EFFACE PAS D'ICI"))
+        links = "<br>".join(f"<a style='color:{C.PRI}' href='{html.escape(url)}'>"
+                            f"{html.escape(label)}</a>" for label, url in my_data.PRIVACY_LINKS)
+        lbl = text("Ce qui a déjà été envoyé aux services d'IA — votre voix et vos messages "
+                   "à Gemini, les questions et fichiers confiés à Claude, ce qui est passé "
+                   "par une passerelle gratuite si vous en avez réglé une — reste soumis à "
+                   f"leurs propres règles :<br>{links}")
+        lbl.setTextFormat(Qt.TextFormat.RichText)
+        lbl.setOpenExternalLinks(True)
+
+        # ── Erase everything ──
+        lay.addSpacing(10)
+        lay.addWidget(_section_label("TOUT EFFACER"))
+        text("Les faits, toutes les conversations et leurs phrases, les liens, le compteur "
+             "de jetons — et les sauvegardes, sinon ce ne serait pas un effacement. "
+             "Jarvis repart de zéro.")
+        self._erase_btn = self._button("TOUT EFFACER…", self._arm, C.MUTED_C)
+        lay.addWidget(self._erase_btn, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        self._step2 = QFrame()
+        self._step2.setObjectName("EraseStep")
+        self._step2.setStyleSheet(f"QFrame#EraseStep {{ background: {C.BAD_BG}; "
+                                  f"border: 1px solid {C.RED}; border-radius: 6px; }}")
+        s2 = QVBoxLayout(self._step2)
+        s2.setContentsMargins(14, 12, 14, 12)
+        s2.setSpacing(8)
+        warn = _text_label(9, C.TEXT, "Ce n'est pas réversible. Voulez-vous d'abord une copie ?")
+        warn.setWordWrap(True)
+        s2.addWidget(warn)
+        s2.addWidget(self._button("EXPORTER D'ABORD", self._export, C.PRI),
+                     alignment=Qt.AlignmentFlag.AlignLeft)
+        s2.addWidget(_text_label(8, C.TEXT_MED, f"Pour confirmer, tapez {self._WORD} :"))
+        self._word = QLineEdit()
+        self._word.setFixedHeight(32)
+        self._word.setFont(_font(10))
+        self._word.setStyleSheet(f"QLineEdit {{ background: {C.INPUT}; color: {C.TEXT}; "
+                                 f"border: 1px solid {C.BORDER}; border-radius: 4px; "
+                                 f"padding: 0 8px; }} QLineEdit:focus {{ border-color: {C.RED}; }}")
+        self._word.textChanged.connect(self._check_word)
+        s2.addWidget(self._word)
+        row = QHBoxLayout()
+        self._go_btn = self._button("EFFACER DÉFINITIVEMENT", self._erase, C.RED)
+        self._go_btn.setEnabled(False)
+        row.addWidget(self._go_btn)
+        row.addWidget(self._button("ANNULER", self._disarm))
+        row.addStretch()
+        s2.addLayout(row)
+        self._step2.hide()
+        lay.addWidget(self._step2)
+        self._erase_info = text("", C.GREEN)
+        self._erase_info.hide()
+        lay.addStretch()
+        self._count()
+
+    @staticmethod
+    def _button(label: str, slot, colour: str = "") -> QPushButton:
+        b = QPushButton(label)
+        b.setFixedHeight(32)
+        b.setFont(_font(8, QFont.Weight.Bold))
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setStyleSheet(_ghost_style(colour).replace("text-align: left", "text-align: center")
+                        + f"QPushButton:disabled {{ color: {C.TEXT_DIM}; "
+                          f"border-color: {C.BORDER}; background: transparent; }}")
+        b.clicked.connect(slot)
+        return b
+
+    def event(self, e):
+        # The window's Échap interrupts Jarvis: while the focus is in this
+        # panel, Échap is the panel's (it climbs here from the field or a button).
+        if e.type() == QEvent.Type.ShortcutOverride and e.key() == Qt.Key.Key_Escape:
+            e.accept()
+            return True
+        return super().event(e)
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key.Key_Escape:
+            if self._step2.isVisible():
+                self._disarm()               # first Échap: back out of the erase
+            else:
+                self.hide()
+            return
+        super().keyPressEvent(e)
+
+    def _worker(self, what: str, fn) -> None:
+        def run():
+            try:
+                result = fn()
+            except Exception as e:                    # noqa: BLE001 — shown in the panel
+                result = e
+            self._done.emit(what, result)
+        threading.Thread(target=run, daemon=True, name=f"my-data-{what}").start()
+
+    def _count(self) -> None:
+        self._worker("count", self._api.summary)      # reads every conversation file
+
+    def _export(self) -> None:
+        self._export_btn.setEnabled(False)
+        self._export_info.setText("Export en cours…")
+        self._export_info.show()
+        self._worker("export", self._api.export)
+
+    def _open_folder(self) -> None:
+        if self._folder is not None:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._folder)))
+
+    def _arm(self) -> None:
+        self._erase_btn.hide()
+        self._erase_info.hide()
+        self._step2.show()
+        self._word.clear()
+        self._word.setFocus()
+        QTimer.singleShot(0, lambda: self._scroll.ensureWidgetVisible(self._step2))
+
+    def _disarm(self) -> None:
+        self._step2.hide()
+        self._word.clear()
+        self._erase_btn.show()
+
+    def _check_word(self, text: str) -> None:
+        self._go_btn.setEnabled(text.strip() == self._WORD)
+
+    def _erase(self) -> None:
+        if self._word.text().strip() != self._WORD:
+            return
+        self._go_btn.setEnabled(False)
+        self._worker("erase", self._api.erase_all)
+
+    def _on_done(self, what: str, result) -> None:
+        failed = isinstance(result, Exception)
+        if what == "count" and not failed:
+            n = result
+            self._counts.setText(f"{n['facts']} fait(s)  ·  {n['conversations']} conversation(s)"
+                                 f"  ·  {n['turns']} phrase(s)  ·  {n['links']} lien(s)")
+        elif what == "export":
+            self._export_btn.setEnabled(True)
+            if failed:
+                self._export_info.setText(f"L'export a échoué : {result}")
+                self._export_info.setStyleSheet(f"color: {C.RED}; background: transparent;")
+            else:
+                self._folder = Path(result).parent
+                self._export_info.setText(f"Archive écrite : {result}")
+                self._export_info.setStyleSheet(f"color: {C.GREEN}; background: transparent;")
+                self._open_btn.show()
+        elif what == "erase":
+            self._disarm()
+            if failed:
+                self._erase_info.setText(f"L'effacement a échoué : {result}")
+                self._erase_info.setStyleSheet(f"color: {C.RED}; background: transparent;")
+            else:
+                self._erase_info.setText(
+                    f"Effacé : {result['facts']} fait(s), {result['conversations']} "
+                    f"conversation(s), {len(result['removed'])} fichier(s) et dossier(s), "
+                    f"sauvegardes comprises.")
+                self._erase_info.setStyleSheet(f"color: {C.GREEN}; background: transparent;")
+                self.erased.emit(result)
+            self._erase_info.show()
+            self._count()
 
 
 class CompactBanner(_HudOverlay):
@@ -5090,6 +5965,8 @@ class _GraphBlock(QGraphicsObject):
         self._linking = False            # this press draws a link, it does not move
         self._moved = False
         self.current = False             # the conversation going on (set_current)
+        self.group: _GraphGroup | None = None   # the frame it is in (#21)
+        self.hints: list[_HintEdge] = []        # the links suggested for it (#20)
         self._text_key = None            # the title and summary _lines were cut for
         self._lines: tuple[list[str], list[str]] = ([], [])
         self.setFlags(QGraphicsItem.GraphicsItemFlag.ItemIsMovable
@@ -5324,9 +6201,18 @@ class _GraphBlock(QGraphicsObject):
     def itemChange(self, change, value):
         if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
             self._moved = True
-            for edge in self.edges:
-                edge.refresh()
+            sc = self.scene()
+            if not (isinstance(sc, _GraphScene) and sc.batch):   # a group refreshes once
+                for edge in [*self.edges, *self.hints]:
+                    edge.refresh()
         return super().itemChange(change, value)
+
+
+def _shown_end(block: _GraphBlock):
+    """Where a link to `block` is drawn: the block, or its group when the
+    group is collapsed (#21) — the link then ends on the group."""
+    g = block.group
+    return g if g is not None and g.collapsed else block
 
 
 class _GraphEdge(QGraphicsPathItem):
@@ -5358,17 +6244,24 @@ class _GraphEdge(QGraphicsPathItem):
     def refresh(self) -> None:
         """Follow the blocks: the pair of points whose curve is shortest
         without passing under another block — a link drawn under a block
-        would look like two links through it."""
+        would look like two links through it. A link inside one collapsed
+        group is hidden; one leaving it starts from the group."""
         sc = self.scene()
-        span = self.a.sceneBoundingRect().united(self.b.sceneBoundingRect()).adjusted(
+        A, B = _shown_end(self.a), _shown_end(self.b)
+        if A is B:
+            self.hide()
+            return
+        self.show()
+        span = A.sceneBoundingRect().united(B.sceneBoundingRect()).adjusted(
             -160, -160, 160, 160)
         others = []                              # the blocks the curve could cross
         for item in (sc.items(span) if sc is not None else []):
-            if isinstance(item, _GraphBlock) and item is not self.a and item is not self.b:
+            if (isinstance(item, _GraphBlock) and item is not A and item is not B
+                    and item.isVisible()):
                 r = item.sceneBoundingRect().adjusted(6, 6, -6, -6)
                 others.append((r.left(), r.top(), r.right(), r.bottom()))
-        ports_a = [self.a.port_scene(i) for i in range(4)]
-        ports_b = [self.b.port_scene(j) for j in range(4)]
+        ports_a = [A.port_scene(i) for i in range(4)]
+        ports_b = [B.port_scene(j) for j in range(4)]
         best = None
         for i, p1 in enumerate(ports_a):
             for j, p2 in enumerate(ports_b):
@@ -5453,6 +6346,389 @@ class _GraphEdge(QGraphicsPathItem):
             p.drawLine(QPointF(m.x() - k, m.y() + k), QPointF(m.x() + k, m.y() - k))
 
 
+class _GraphGroup(QGraphicsObject):
+    """A named, coloured frame round blocks (AMELIORATIONS #21), behind them.
+
+    Dragged by its title bar or its edge, it takes its blocks along; the grip
+    in its bottom-right corner resizes it; ▾ collapses it into one block that
+    shows its name and how many memories it holds, and the links of its
+    blocks then end on it. Inside the frame, the background still pans the
+    view: only the bar, the edge and the grip belong to the frame."""
+
+    _HEAD = 30.0          # the title bar
+    _EDGE = 7.0           # the band along the edge that drags the frame
+    _GRIP = 18.0
+    _BTN = 20.0
+
+    def __init__(self, data: dict):
+        super().__init__()
+        self.data = data
+        self.id = data["id"]
+        self.members: list[_GraphBlock] = []
+        self.collapsed = False
+        x, y, self.w, self.h = data["rect"]
+        self.edges: list = []            # a collapsed group draws like a block: no links of its own
+        self._resizing: tuple[QPointF, float, float] | None = None
+        self._moved = False
+        self._hover = False
+        self._dragging = False           # held by the mouse: suggestions wait (itemChange)
+        self._stale: set = set()         # the suggestions hidden while it is dragged
+        self.setPos(x, y)
+        self._last = QPointF(x, y)
+        self.setFlags(QGraphicsItem.GraphicsItemFlag.ItemIsMovable
+                      | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges)
+        self.setAcceptHoverEvents(True)
+        self.setZValue(-10)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+
+    # ── What it is ──
+    @property
+    def name(self) -> str:
+        return self.data.get("name") or "Groupe"
+
+    title = name                          # what a link's tooltip reads
+
+    @property
+    def colour(self) -> str:
+        """Its colour, read from C at paint time: it follows the theme."""
+        return getattr(C, self.data.get("color", "PRI"), C.PRI)
+
+    def frame(self) -> QRectF:
+        return QRectF(0, 0, _GB_W, _GB_H) if self.collapsed else QRectF(0, 0, self.w, self.h)
+
+    def scene_frame(self) -> QRectF:
+        return self.frame().translated(self.pos())
+
+    def _button(self) -> QRectF:
+        r = self.frame()
+        return QRectF(r.right() - self._BTN - 8, 6 if not self.collapsed else 8, self._BTN, self._BTN)
+
+    def _grip(self) -> QRectF:
+        return QRectF(self.w - self._GRIP, self.h - self._GRIP, self._GRIP, self._GRIP)
+
+    # A collapsed group stands for its blocks: links end on its points.
+    def port(self, i: int) -> QPointF:
+        fx, fy, _nx, _ny = _GB_PORTS[i]
+        return QPointF(fx * _GB_W, fy * _GB_H)
+
+    def port_scene(self, i: int) -> QPointF:
+        return self.mapToScene(self.port(i))
+
+    def boundingRect(self) -> QRectF:
+        return self.frame().adjusted(-4, -8, 4, 4)
+
+    def shape(self) -> QPainterPath:
+        path = QPainterPath()
+        if self.collapsed:
+            path.addRoundedRect(self.frame(), 8, 8)
+            return path
+        r = self.frame()
+        path.addRect(QRectF(0, 0, r.width(), self._HEAD))
+        e = self._EDGE
+        for band in (QRectF(0, 0, e, r.height()), QRectF(r.width() - e, 0, e, r.height()),
+                     QRectF(0, r.height() - e, r.width(), e)):
+            path.addRect(band)
+        path.addRect(self._grip())
+        return path
+
+    def set_size(self, w: float, h: float) -> None:
+        self.prepareGeometryChange()
+        self.w, self.h = max(200.0, w), max(120.0, h)
+        self.update()
+
+    def set_collapsed(self, collapsed: bool) -> None:
+        """Fold into one block, or open again: its blocks hide or show, and
+        their links follow."""
+        self.prepareGeometryChange()
+        self.collapsed = collapsed
+        self.setZValue(2 if collapsed else -10)
+        for m in self.members:
+            m.setVisible(not collapsed)
+        for m in self.members:
+            for e in [*m.edges, *m.hints]:
+                e.refresh()
+        self.update()
+
+    # ── Drawing ──
+    def paint(self, p: QPainter, _option=None, _widget=None) -> None:
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        col = self.colour
+        f = _GraphBlock._fonts()
+        n = len(self.members)
+        if self.collapsed:
+            r = self.frame()
+            # A second card peeks out behind: it holds several memories.
+            p.setPen(QPen(qcol(col, 90), 1.0))
+            p.setBrush(qcol(C.PANEL))
+            p.drawRoundedRect(r.adjusted(8, -6, -8, -6), 7, 7)
+            g = QLinearGradient(0, 0, 0, _GB_H)
+            g.setColorAt(0.0, qcol(C.PANEL2))
+            g.setColorAt(1.0, qcol(C.PANEL))
+            p.setBrush(QBrush(g))
+            p.setPen(QPen(qcol(col, 230 if self._hover else 170), 1.4))
+            p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 8, 8)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(qcol(col, 220))
+            p.drawRoundedRect(QRectF(0.5, 18, 3, _GB_H - 36), 1.5, 1.5)
+            p.setFont(f["date"])
+            p.setPen(qcol(C.TEXT_DIM))
+            p.drawText(QRectF(16, 10, _GB_W - 60, 14),
+                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                       f"GROUPE · {n} SOUVENIR{'S' if n > 1 else ''}")
+            p.setFont(f["title"])
+            p.setPen(qcol(C.WHITE))
+            lines = _wrap_lines(f["title_fm"], self.name, _GB_W - 32, 2)
+            y = 34.0
+            for line in lines:
+                p.drawText(QPointF(16, y + f["title_fm"].ascent()), line)
+                y += f["title_fm"].height() - 1
+            self._paint_button(p, "▸", col)
+            return
+        r = self.frame()
+        p.setBrush(qcol(col, 20))
+        p.setPen(QPen(qcol(col, 210 if self._hover else 140), 1.2))
+        p.drawRoundedRect(r.adjusted(0.6, 0.6, -0.6, -0.6), 12, 12)
+        # The title bar: a wash a shade stronger, the name, the count.
+        bar = QPainterPath()
+        bar.addRoundedRect(QRectF(0.6, 0.6, r.width() - 1.2, self._HEAD), 12, 12)
+        bar.addRect(QRectF(0.6, self._HEAD / 2, r.width() - 1.2, self._HEAD / 2))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(qcol(col, 38))
+        p.drawPath(bar.simplified())
+        p.setFont(f["title"])
+        p.setPen(qcol(col))
+        name = f["title_fm"].elidedText(self.name, Qt.TextElideMode.ElideRight, r.width() - 110)
+        p.drawText(QPointF(14, 7 + f["title_fm"].ascent()), name)
+        p.setFont(f["date"])
+        p.setPen(qcol(C.TEXT_DIM))
+        x = 14 + f["title_fm"].horizontalAdvance(name) + 10
+        p.drawText(QPointF(x, 10 + f["date_fm"].ascent()), f"{n}")
+        self._paint_button(p, "▾", col)
+        # The grip: three short strokes across the corner.
+        p.setPen(QPen(qcol(col, 170), 1.2))
+        for k in (5, 9, 13):
+            p.drawLine(QPointF(r.right() - k, r.bottom() - 3), QPointF(r.right() - 3, r.bottom() - k))
+
+    def _paint_button(self, p: QPainter, glyph: str, col: str) -> None:
+        b = self._button()
+        p.setPen(QPen(qcol(col, 160), 1.0))
+        p.setBrush(qcol(C.PANEL, 200))
+        p.drawRoundedRect(b, 5, 5)
+        p.setFont(_font(9, QFont.Weight.Bold))
+        p.setPen(qcol(col))
+        p.drawText(b, Qt.AlignmentFlag.AlignCenter, glyph)
+
+    # ── Pointer ──
+    def hoverEnterEvent(self, e):
+        self._hover = True
+        self.update()
+        super().hoverEnterEvent(e)
+
+    def hoverMoveEvent(self, e):
+        if not self.collapsed and self._grip().contains(e.pos()):
+            self.setCursor(Qt.CursorShape.SizeFDiagCursor)
+        elif self._button().contains(e.pos()):
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+        else:
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+        super().hoverMoveEvent(e)
+
+    def hoverLeaveEvent(self, e):
+        self._hover = False
+        self.update()
+        super().hoverLeaveEvent(e)
+
+    def mousePressEvent(self, e):
+        if e.button() != Qt.MouseButton.LeftButton:
+            e.ignore()                       # the right button opens the page's menu
+            return
+        if self._button().contains(e.pos()):
+            self.scene().group_toggle.emit(self.id)
+            e.accept()
+            return
+        if not self.collapsed and self._grip().contains(e.pos()):
+            self._resizing = (e.scenePos(), self.w, self.h)
+            e.accept()
+            return
+        self._moved = False
+        self._dragging = True
+        self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if self._resizing is not None:
+            start, w, h = self._resizing
+            d = e.scenePos() - start
+            self.set_size(w + d.x(), h + d.y())
+            return
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if self._resizing is not None:
+            self._resizing = None
+            self.scene().group_changed.emit(self.id, True)
+            return
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
+        super().mouseReleaseEvent(e)
+        self.end_drag()
+        if self._moved:
+            self._moved = False
+            self.scene().group_changed.emit(self.id, False)
+
+    def end_drag(self) -> None:
+        """Let go: the suggestions hidden during the drag come back, placed."""
+        self._dragging = False
+        for hint in self._stale:
+            if hint.scene() is not None:
+                hint.refresh()
+        self._stale.clear()
+
+    def mouseDoubleClickEvent(self, e):
+        if self.collapsed or e.pos().y() <= self._HEAD:
+            self.scene().group_rename.emit(self.id)
+        e.accept()
+
+    def itemChange(self, change, value):
+        if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
+            self._moved = True
+            delta = self.pos() - self._last
+            self._last = self.pos()
+            sc = self.scene()
+            if self.members and isinstance(sc, _GraphScene):
+                # The blocks follow, then each link is drawn again once —
+                # not once per block it touches. Suggestions are hints: while
+                # the mouse holds the frame they hide, and come back on release
+                # (they were most of the cost of a drag).
+                sc.batch = True
+                for m in self.members:
+                    m.setPos(m.pos() + delta)
+                sc.batch = False
+                for e in {e for m in self.members for e in m.edges}:
+                    e.refresh()
+                hints = {h for m in self.members for h in m.hints}
+                if self._dragging:
+                    for h in hints - self._stale:
+                        h.hide()
+                    self._stale |= hints
+                else:
+                    for h in hints:
+                        h.refresh()
+        return super().itemChange(change, value)
+
+
+class _HintEdge(QGraphicsPathItem):
+    """A suggested link (AMELIORATIONS #20): dashed, in the second accent,
+    with ✓ and ✕ in its middle. ✓ makes it a link, ✕ turns it down for good.
+    It is never a link by itself, and recall_memory never follows it."""
+
+    _R = 8.5               # radius of ✓ and ✕
+
+    def __init__(self, a: _GraphBlock, b: _GraphBlock, score: float, words: tuple):
+        super().__init__()
+        self.a, self.b, self.score, self.words = a, b, score, words
+        self._mid_pt = QPointF()
+        self._hover = False
+        self.near = False      # one of its blocks is hovered or selected: ✓ ✕ show
+        self._shape = QPainterPath()
+        a.hints.append(self)
+        b.hints.append(self)
+        self.setZValue(0.5)
+        # A dashed curve is costly to draw: painted once into a picture, then
+        # copied, until it moves or is hovered.
+        self.setCacheMode(QGraphicsItem.CacheMode.DeviceCoordinateCache)
+        self.setAcceptHoverEvents(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        common = ", ".join(words) if words else "—"
+        self.setToolTip(f"Suggestion : « {a.title} »  ⟷  « {b.title} »\n"
+                        f"En commun : {common}\n✓ relier  ·  ✕ ne plus proposer")
+
+    def _yes(self) -> QPointF:
+        return QPointF(self._mid_pt.x() - self._R - 2, self._mid_pt.y())
+
+    def _no(self) -> QPointF:
+        return QPointF(self._mid_pt.x() + self._R + 2, self._mid_pt.y())
+
+    def refresh(self) -> None:
+        """The nearest two points, without going round the other blocks: a
+        suggestion is a hint, it costs less than a link. Hidden when either
+        block is folded into a group."""
+        if not (self.a.isVisible() and self.b.isVisible()):
+            self.hide()
+            return
+        self.show()
+        pa, pb, best = 0, 0, None
+        for i in range(4):
+            for j in range(4):
+                d = QLineF(self.a.port_scene(i), self.b.port_scene(j)).length()
+                if best is None or d < best:
+                    pa, pb, best = i, j, d
+        p1, p2 = self.a.port_scene(pa), self.b.port_scene(pb)
+        c1, c2 = _wire_controls(p1, pa, p2, pb)
+        path = QPainterPath(p1)
+        path.cubicTo(c1, c2, p2)
+        self.setPath(path)
+        self._mid_pt = QPointF(*_bezier_points(p1, c1, c2, p2, 2)[1])
+        stroke = QPainterPathStroker()
+        stroke.setWidth(14)
+        shape = stroke.createStroke(path)
+        shape.addEllipse(self._yes(), self._R + 3, self._R + 3)
+        shape.addEllipse(self._no(), self._R + 3, self._R + 3)
+        self._shape = shape
+
+    def boundingRect(self) -> QRectF:
+        return self.path().boundingRect().adjusted(-24, -14, 24, 14)
+
+    def shape(self) -> QPainterPath:
+        return self._shape
+
+    def hoverEnterEvent(self, e):
+        self._hover = True
+        self.update()
+        super().hoverEnterEvent(e)
+
+    def hoverLeaveEvent(self, e):
+        self._hover = False
+        self.update()
+        super().hoverLeaveEvent(e)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton and (self._hover or self.near):
+            for spot, yes in ((self._yes(), True), (self._no(), False)):
+                if QLineF(e.scenePos(), spot).length() <= self._R + 2:
+                    self.scene().hint_answered.emit(self.a.id, self.b.id, yes)
+                    e.accept()
+                    return
+        e.ignore()
+
+    def paint(self, p: QPainter, _option=None, _widget=None) -> None:
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        on = self._hover or self.near
+        pen = QPen(qcol(C.PURPLE, 235 if on else 120), 1.8 if self._hover else 1.3,
+                   Qt.PenStyle.DashLine)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(self.path())
+        if not on:
+            # Many suggestions at once must not bury the graph: ✓ and ✕ wait
+            # for the pointer, on the suggestion or on one of its blocks.
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(qcol(C.PURPLE, 170))
+            p.drawEllipse(self._mid_pt, 3.0, 3.0)
+            return
+        k = 3.2
+        for spot, colour, yes in ((self._yes(), C.GREEN, True), (self._no(), C.MUTED_C, False)):
+            p.setPen(QPen(qcol(colour, 255 if self._hover else 190), 1.3))
+            p.setBrush(qcol(C.PANEL))
+            p.drawEllipse(spot, self._R, self._R)
+            x, y = spot.x(), spot.y()
+            if yes:
+                p.drawPolyline(QPolygonF([QPointF(x - k, y), QPointF(x - 0.8, y + k - 0.6),
+                                          QPointF(x + k + 0.4, y - k + 0.4)]))
+            else:
+                p.drawLine(QPointF(x - k, y - k), QPointF(x + k, y + k))
+                p.drawLine(QPointF(x - k, y + k), QPointF(x + k, y - k))
+
+
 class _GraphScene(QGraphicsScene):
     """The blocks, their links and the link being drawn. It says what the
     user did through its signals; MemoryGraphPage writes it down."""
@@ -5462,11 +6738,18 @@ class _GraphScene(QGraphicsScene):
     moved        = pyqtSignal()              # a block was dropped somewhere new
     open_block   = pyqtSignal(str)           # double-click: change its title
     block_clicked = pyqtSignal(str)          # pressed and let go without moving it
+    group_changed = pyqtSignal(str, bool)    # a frame moved (False) or resized (True)
+    group_toggle  = pyqtSignal(str)          # ▾ / ▸: collapse or open it
+    group_rename  = pyqtSignal(str)          # double-click on its title
+    hint_answered = pyqtSignal(str, str, bool)   # a suggestion: ✓ (True) or ✕
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.blocks: dict[str, _GraphBlock] = {}
         self.edges: list[_GraphEdge] = []
+        self.groups: dict[str, _GraphGroup] = {}
+        self.hints: list[_HintEdge] = []
+        self.batch = False               # a group moves its blocks: links wait (itemChange)
         self.linking: tuple[_GraphBlock, int] | None = None
         self.drop_target: _GraphBlock | None = None
         # The block lit up with its neighbours (hovered, else selected), and
@@ -5485,10 +6768,12 @@ class _GraphScene(QGraphicsScene):
     # ── Contents ──
     def clear_graph(self) -> None:
         self.cancel_link()
-        for item in [*self.edges, *self.blocks.values()]:
+        for item in [*self.hints, *self.edges, *self.blocks.values(), *self.groups.values()]:
             self.removeItem(item)
+        self.hints.clear()
         self.edges.clear()
         self.blocks.clear()
+        self.groups.clear()
         self._hover_id = self._selected_id = None
         self._relight()
 
@@ -5496,11 +6781,74 @@ class _GraphScene(QGraphicsScene):
         self.blocks[block.id] = block
         self.addItem(block)
 
+    # ── Groups (#21) ──
+    def add_group(self, group: _GraphGroup, members: list[str]) -> None:
+        self.groups[group.id] = group
+        self.addItem(group)
+        for bid in members:
+            self.join(bid, group)
+
+    def join(self, bid: str, group: _GraphGroup | None) -> None:
+        """`bid` belongs to `group` now (None: to no group)."""
+        block = self.blocks.get(bid)
+        if block is None or block.group is group:
+            return
+        if block.group is not None:
+            block.group.members.remove(block)
+            block.group.update()
+        block.group = group
+        if group is not None:
+            group.members.append(block)
+            group.update()
+            block.setVisible(not group.collapsed)
+
+    def remove_group(self, gid: str) -> None:
+        group = self.groups.pop(gid, None)
+        if group is None:
+            return
+        if group.collapsed:
+            group.set_collapsed(False)          # its blocks come back into view
+        for block in list(group.members):
+            block.group = None
+        self.removeItem(group)
+
+    def group_at(self, pos: QPointF, exclude: _GraphGroup | None = None) -> _GraphGroup | None:
+        """The open frame whose inside holds `pos` — the smallest, if they overlap."""
+        found = [g for g in self.groups.values()
+                 if g is not exclude and not g.collapsed and g.scene_frame().contains(pos)]
+        return min(found, key=lambda g: g.w * g.h, default=None)
+
+    # ── Suggestions (#20) ──
+    def set_hints(self, suggestions) -> None:
+        """The suggested links to show now, in place of those before."""
+        for h in self.hints:
+            h.a.hints.remove(h)
+            h.b.hints.remove(h)
+            self.removeItem(h)
+        self.hints.clear()
+        for s in suggestions:
+            a, b = self.blocks.get(s.a), self.blocks.get(s.b)
+            if a is None or b is None or self.edge(s.a, s.b):
+                continue
+            hint = _HintEdge(a, b, s.score, s.words)
+            self.hints.append(hint)
+            self.addItem(hint)
+            hint.refresh()
+        self._relight()                          # those of the selected block show ✓ ✕
+
+    def drop_hint(self, a: str, b: str) -> None:
+        for h in [h for h in self.hints if {h.a.id, h.b.id} == {a, b}]:
+            h.a.hints.remove(h)
+            h.b.hints.remove(h)
+            self.hints.remove(h)
+            self.removeItem(h)
+
     def edge(self, a: str, b: str) -> _GraphEdge | None:
         return next((e for e in self.edges if {e.a.id, e.b.id} == {a, b}), None)
 
     def add_edge(self, a: str, b: str) -> None:
         if a in self.blocks and b in self.blocks and a != b and not self.edge(a, b):
+            self.drop_hint(a, b)                 # a suggestion accepted becomes this link
             edge = _GraphEdge(self.blocks[a], self.blocks[b])
             self.edges.append(edge)
             self.addItem(edge)
@@ -5527,6 +6875,9 @@ class _GraphScene(QGraphicsScene):
             return
         for edge in list(block.edges):
             self.remove_edge(edge.a.id, edge.b.id)
+        for hint in list(block.hints):
+            self.drop_hint(hint.a.id, hint.b.id)
+        self.join(bid, None)
         del self.blocks[bid]
         if self._hover_id == bid:
             self._hover_id = None
@@ -5540,7 +6891,10 @@ class _GraphScene(QGraphicsScene):
     def blocks_rect(self) -> QRectF:
         rect = QRectF()
         for block in self.blocks.values():
-            rect = rect.united(block.sceneBoundingRect())
+            if block.isVisible():
+                rect = rect.united(block.sceneBoundingRect())
+        for group in self.groups.values():
+            rect = rect.united(group.scene_frame())
         return rect
 
     # ── Who is lit ──
@@ -5568,6 +6922,13 @@ class _GraphScene(QGraphicsScene):
         # cached picture.
         for bid, b in self.blocks.items():
             b.setOpacity(0.35 if self.lit is not None and bid not in self.lit else 1.0)
+        # The suggestions of the block under the pointer, or selected, show ✓ ✕.
+        near = self._hover_id or self._selected_id
+        for h in self.hints:
+            now = near is not None and near in (h.a.id, h.b.id)
+            if now != h.near:
+                h.near = now
+                h.update()
         self.update()
 
     def _repaint_blocks(self) -> None:
@@ -5637,9 +6998,27 @@ class _GraphScene(QGraphicsScene):
 
 class _GraphView(QGraphicsView):
     """The graph on a field of dots: drag the background to move around,
-    the wheel to zoom."""
+    the wheel to zoom; Maj + drag draws a lasso round blocks (#21), the right
+    button asks the page for its menu."""
 
     _MIN_ZOOM, _MAX_ZOOM = 0.3, 1.8
+    menu_asked = pyqtSignal(QPoint, QPointF)     # (where on screen, where in the graph)
+
+    def mousePressEvent(self, e):
+        if (e.button() == Qt.MouseButton.LeftButton
+                and e.modifiers() & Qt.KeyboardModifier.ShiftModifier
+                and self.itemAt(e.position().toPoint()) is None):
+            self.setDragMode(QGraphicsView.DragMode.RubberBandDrag)
+        super().mousePressEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        super().mouseReleaseEvent(e)
+        if self.dragMode() == QGraphicsView.DragMode.RubberBandDrag:
+            self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+
+    def contextMenuEvent(self, e):
+        self.menu_asked.emit(e.globalPos(), self.mapToScene(e.pos()))
+        e.accept()
 
     def __init__(self, scene: _GraphScene, parent=None):
         super().__init__(scene, parent)
@@ -5761,6 +7140,103 @@ class _GraphToast(QFrame):
             self.hide()
 
 
+class _InlineEdit(QLineEdit):
+    """A name typed in place: Entrée keeps it (returnPressed), Échap gives it
+    up (cancelled). Échap is its own while it has the focus — the window's
+    Échap would otherwise interrupt Jarvis instead."""
+
+    cancelled = pyqtSignal()
+
+    def event(self, e):
+        if e.type() == QEvent.Type.ShortcutOverride and e.key() == Qt.Key.Key_Escape:
+            e.accept()
+            return True
+        return super().event(e)
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key.Key_Escape:
+            self.cancelled.emit()
+            return
+        super().keyPressEvent(e)
+
+
+def _mark_words(text: str, words: list[str], colour: str) -> str:
+    """`text` as HTML, the `words` found in it (case and accents ignored) in
+    bold and in `colour`."""
+    from memory.memory_graph import fold_map
+    folded, origin = fold_map(text)
+    lit = [False] * len(text)
+    for w in words:
+        at = folded.find(w)
+        while w and at >= 0:
+            for k in range(at, min(at + len(w), len(origin))):
+                lit[origin[k]] = True
+            at = folded.find(w, at + len(w))
+    out, start = [], 0
+    for i in range(1, len(text) + 1):          # one piece per run of lit / unlit
+        if i == len(text) or lit[i] != lit[start]:
+            piece = html.escape(text[start:i])
+            out.append(f"<b style='color:{colour}'>{piece}</b>" if lit[start] else piece)
+            start = i
+    return "".join(out)
+
+
+class _HitRow(QFrame):
+    """One thing the memory search found (#19): what and where it is, then
+    the words round the match, the match lit. A click goes there."""
+
+    clicked = pyqtSignal(object)        # the memory_graph.Hit
+
+    def __init__(self, hit, words: list[str], assistant: str, parent=None):
+        super().__init__(parent)
+        self.hit = hit
+        self.setObjectName("HitRow")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        # Styled by the list holding the rows (STYLE below), once for all:
+        # a style sheet per row made 60 rows take a fifth of a second.
+        if hit.kind == "fact":
+            tag, colour = "FAIT", C.PURPLE
+        elif hit.where == "turn":
+            tag, colour = ("VOUS" if hit.who == "you" else assistant.upper()), C.GREEN
+        else:
+            tag, colour = "CONVERSATION", C.PRI
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 7, 10, 8)
+        lay.setSpacing(3)
+        head = QLabel()
+        head.setFont(_font(7, QFont.Weight.Bold))
+        head.setTextFormat(Qt.TextFormat.RichText)
+        date = _fr_date({"date": hit.date}) if hit.date else ""
+        head.setText(f"<span style='color:{colour}'>{tag}</span>"
+                     f"<span style='color:{C.TEXT_DIM}'>  ·  {html.escape(_short(hit.title, 38))}"
+                     f"{'  ·  ' + date if date else ''}</span>")
+        lay.addWidget(head)
+        body = QLabel(_mark_words(hit.excerpt, words, C.WHITE))
+        body.setTextFormat(Qt.TextFormat.RichText)
+        body.setFont(_font(9))
+        body.setWordWrap(True)
+        lay.addWidget(body)
+        for lbl in (head, body):
+            lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    @staticmethod
+    def style() -> str:
+        """The rows' style sheet, set on the widget that holds them."""
+        return f"""
+            QFrame#HitRow {{ background: {C.PANEL2}; border: 1px solid {C.BORDER};
+                border-radius: 6px; }}
+            QFrame#HitRow:hover {{ background: {C.PRI_GHO}; border: 1px solid {C.PRI_DIM}; }}
+            QFrame#HitRow QLabel {{ color: {C.TEXT_MED}; background: transparent; }}
+        """
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton and self.rect().contains(e.position().toPoint()):
+            self.clicked.emit(self.hit)
+        super().mouseReleaseEvent(e)
+
+
 class MemoryGraphPage(QWidget):
     """GRAPHE MÉMOIRE: what Jarvis remembers as blocks, linked by hand — each
     fact it saved, and each saved conversation.
@@ -5783,14 +7259,34 @@ class MemoryGraphPage(QWidget):
     back = pyqtSignal()
     message = pyqtSignal(str)           # one line for the activity log
     conversation_picked = pyqtSignal(str)   # a conversation clicked: carry it on
+    # A sentence found by the search: (conversation, the sentence, the query)
+    # — the window reopens it and shows the sentence in the Conversation card.
+    turn_picked = pyqtSignal(str, str, str)
+    my_data = pyqtSignal()              # MES DONNÉES clicked: the window opens the panel
+    _search_done = pyqtSignal(int, object)  # (search number, hits) from the worker
+    _hints_done = pyqtSignal(int, object)   # (computation number, suggestions) — #20
 
     _PANEL_W = 292
     _PANEL_PAD = 14
+    _RESULTS_W = 340
 
     def __init__(self, parent=None):
         super().__init__(parent)
         from memory import memory_graph
         self._api = memory_graph
+        self.assistant_name = "Jarvis"   # the tag of its sentences in the results
+        self._search_seq = 0             # the latest search; older answers are dropped
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(120)     # typing: search once it pauses
+        self._search_timer.timeout.connect(self._run_search)
+        self._search_done.connect(self._show_hits)
+        # Suggested links (#20): computed in a worker after each reload, shown
+        # while the SUGGESTIONS switch is on (kept in the settings).
+        from memory.config_manager import load_api_keys
+        self._hints_on = bool(load_api_keys().get("graph_suggestions", True))
+        self._hint_seq = 0
+        self._hints_done.connect(self._show_hints)
         self._stamp = None               # memory_graph.stamp() when last read
         self._first_show = True
         self._title_for = ""             # the block whose title is in the field
@@ -5817,7 +7313,13 @@ class MemoryGraphPage(QWidget):
         self._scene.open_block.connect(self._edit_title)
         self._scene.block_clicked.connect(self._on_block_clicked)
         self._scene.selectionChanged.connect(self._show_selected)
+        self._scene.group_changed.connect(self._on_group_changed)
+        self._scene.group_toggle.connect(self._toggle_group)
+        self._scene.group_rename.connect(self._rename_group)
+        self._scene.hint_answered.connect(self._on_hint)
         self._view = _GraphView(self._scene, self._stage)
+        self._view.menu_asked.connect(self._on_menu)
+        self._group_edit: QLineEdit | None = None    # a group's name being typed
 
         self._empty = QLabel(
             "Jarvis n'a encore rien retenu.\n\n"
@@ -5832,7 +7334,13 @@ class MemoryGraphPage(QWidget):
         self._empty.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
         self._panel = self._build_panel()
+        self._search = self._build_search()
+        self._results = self._build_results()
+        self._search.installEventFilter(self)    # Échap, and the warm-up on focus
         self._toast = _GraphToast(self._stage)
+        find = QShortcut(QKeySequence("Ctrl+F"), self)
+        find.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        find.activated.connect(self._focus_search)
 
         # Two stat() calls a second while the page is on screen: what makes
         # a fact saved by Jarvis appear without a click.
@@ -5858,32 +7366,42 @@ class MemoryGraphPage(QWidget):
         w.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         w.setStyleSheet(f"QWidget#GraphTop {{ background: {C.DARK}; "
                         f"border-bottom: 1px solid {C.BORDER}; }}")
-        lay = QHBoxLayout(w)
-        lay.setContentsMargins(16, 8, 12, 8)
+        # The title and the buttons; under them the counts, then the hint,
+        # each across the whole width — squeezed beside the buttons, they
+        # were cut.
+        col = QVBoxLayout(w)
+        col.setContentsMargins(16, 8, 12, 8)
+        col.setSpacing(3)
+        lay = QHBoxLayout()
         lay.setSpacing(8)
-        col = QVBoxLayout()
-        col.setSpacing(2)
-        row = QHBoxLayout()
-        row.setSpacing(12)
         title = _caps(12, C.PRI, spacing=2.4)
         title.setText("GRAPHE MÉMOIRE")
-        row.addWidget(title)
+        lay.addWidget(title)
+        lay.addStretch(1)
         self._count = _caps(8, C.TEXT_MED, QFont.Weight.DemiBold, spacing=1.2)
-        row.addWidget(self._count)
-        row.addStretch()
-        col.addLayout(row)
+        # A narrow window cuts the counts rather than widening the page.
+        self._count.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         hint = _text_label(8, C.TEXT_DIM,
                            "Clic sur une conversation : la reprendre  ·  "
                            "glisse un point ● d'un bloc jusqu'à un autre pour les relier  ·  "
-                           "clic sur un lien puis ✕ pour le défaire  ·  molette : zoom  ·  "
-                           "glisser le fond : se déplacer")
+                           "clic sur un lien puis ✕ pour le défaire  ·  clic droit : groupes  ·  "
+                           "Maj + glisser : sélectionner  ·  molette : zoom")
         hint.setWordWrap(True)
+        col.addLayout(lay)
+        col.addWidget(self._count)
         col.addWidget(hint)
-        lay.addLayout(col, stretch=1)
+        self._hints_btn = self._button("", "Liens suggérés par Jarvis, en pointillés : "
+                                       "✓ pour relier, ✕ pour ne plus proposer",
+                                       self._toggle_hints, C.PURPLE)
+        self._show_hints_btn()
+        lay.addWidget(self._hints_btn)
         lay.addWidget(self._button("TOUT VOIR", "Voir tous les blocs", self._view_all))
         lay.addWidget(self._button("RÉORGANISER",
                                    "Ranger les blocs : ceux qui sont reliés se rapprochent",
                                    self._arrange))
+        lay.addWidget(self._button("MES DONNÉES",
+                                   "Exporter tout ce que Jarvis garde sur vous, ou tout effacer",
+                                   self.my_data.emit, C.PURPLE))
         back = QPushButton("✕  RETOUR")
         back.setFont(_font(8, QFont.Weight.Bold))
         back.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -5987,6 +7505,53 @@ class MemoryGraphPage(QWidget):
         """A gap between the rows and the scroll bar, while there is one."""
         self._scroll.widget().layout().setContentsMargins(0, 0, 10 if high > 0 else 0, 0)
 
+    def _build_search(self) -> QLineEdit:
+        """The search field (#19), floating over the top left of the graph —
+        the top bar has no room left for it on a laptop screen."""
+        field = QLineEdit(self._stage)
+        field.setPlaceholderText("Rechercher dans les souvenirs…   Ctrl+F")
+        field.addAction(_line_icon("search", C.TEXT_DIM, 16),
+                        QLineEdit.ActionPosition.LeadingPosition)
+        field.setClearButtonEnabled(True)
+        field.setFixedHeight(34)
+        field.setFont(_font(9))
+        field.setToolTip("Faits, titres, résumés et phrases exactes des conversations — "
+                         "majuscules et accents ignorés. Entrée : le premier résultat  ·  "
+                         "Échap : fermer")
+        field.setStyleSheet(f"""
+            QLineEdit {{ background: {C.PANEL}; color: {C.TEXT}; border: 1px solid {C.BORDER_B};
+                border-radius: 8px; padding: 0 8px 0 4px; }}
+            QLineEdit:focus {{ border: 1px solid {C.PRI}; }}
+        """)
+        field.textChanged.connect(self._on_query)
+        field.returnPressed.connect(self._open_first_hit)
+        return field
+
+    def _build_results(self) -> Card:
+        """What the search found, under the search field (#19)."""
+        card = Card("Résultats", self._stage, pad=12)
+        card.add_link("✕", self._clear_search).setToolTip("Fermer la recherche  ·  Échap")
+        rows = QWidget()
+        rows.setObjectName("HitRows")
+        rows.setStyleSheet("QWidget#HitRows { background: transparent; }" + _HitRow.style())
+        self._hits_lay = QVBoxLayout(rows)
+        self._hits_lay.setContentsMargins(0, 0, 8, 0)
+        self._hits_lay.setSpacing(6)
+        self._hits_lay.addStretch()
+        self._hits_scroll = QScrollArea()
+        self._hits_scroll.setWidgetResizable(True)
+        self._hits_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._hits_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._hits_scroll.setStyleSheet(self._scroll.styleSheet())
+        self._hits_scroll.viewport().setStyleSheet("background: transparent;")
+        self._hits_scroll.setWidget(rows)
+        card.body.addWidget(self._hits_scroll, 1)
+        self._no_hit = _text_label(9, C.TEXT_DIM)
+        self._no_hit.setWordWrap(True)
+        card.body.addWidget(self._no_hit)
+        card.hide()
+        return card
+
     def _panel_height(self, w: int) -> int:
         """The height the panel needs at width w to show all it holds without
         scrolling: its fixed parts (title row, DELETE) plus its content."""
@@ -6044,8 +7609,22 @@ class MemoryGraphPage(QWidget):
 
     # ── Layout of the stage: the graph, and over it the panel and the message ──
     def eventFilter(self, obj, e):
-        if obj is self._stage and e.type() == QEvent.Type.Resize:
-            self._place_overlays()
+        if obj is self._stage:
+            if e.type() == QEvent.Type.Resize:
+                self._place_overlays()
+        elif obj is self._search:
+            if e.type() == QEvent.Type.FocusIn:
+                # The conversations' sentences read once, off the UI thread,
+                # before the first word is typed (memory_graph.warm_index).
+                threading.Thread(target=self._api.warm_index, daemon=True,
+                                 name="memory-search-warm").start()
+            elif (e.type() == QEvent.Type.ShortcutOverride and e.key() == Qt.Key.Key_Escape
+                  and (self._search.text() or self._results.isVisible())):
+                e.accept()        # Échap closes the search here, not STOP of the window
+                return True
+            elif e.type() == QEvent.Type.KeyPress and e.key() == Qt.Key.Key_Escape:
+                self._clear_search()
+                return True
         return super().eventFilter(obj, e)
 
     def _place_overlays(self) -> None:
@@ -6054,17 +7633,122 @@ class MemoryGraphPage(QWidget):
         self._empty.setGeometry(r)
         w = min(self._PANEL_W, r.width() - 24)
         h = max(150, min(self._panel_height(w), r.height() - 24))
-        # On the right, unless it would hide the block it describes.
-        x = r.width() - w - 12
+        # On the right, unless it would hide the block it describes — and
+        # always there while the search results hold the left.
+        x, y = r.width() - w - 12, 12
         block = self._scene.selected_block()
-        if block is not None:
+        if block is not None and not self._results.isVisible():
             seen = self._view.mapFromScene(block.sceneBoundingRect()).boundingRect()
             if (QRect(x, 12, w, h).intersected(seen).width()
                     > QRect(12, 12, w, h).intersected(seen).width()):
-                x = 12
-        self._panel.setGeometry(x, 12, w, h)
+                x, y = 12, 56                     # under the search field
+                h = min(h, r.height() - 68)
+        self._panel.setGeometry(x, y, w, h)
+        # The search field on the top left, its results under it.
+        sw = min(self._RESULTS_W, r.width() - 24)
+        self._search.setGeometry(12, 12, sw, self._search.height())
+        self._search.raise_()
+        if self._results.isVisible():
+            rows = self._hits_scroll.widget()
+            need = (self._results.sizeHint().height() - self._hits_scroll.sizeHint().height()
+                    + rows.sizeHint().height())
+            self._results.setGeometry(12, 54, sw, max(90, min(need, r.height() - 66)))
         if self._toast.isVisible():
             self._toast.place()
+
+    # ── Search in the memories (#19) ──
+    def _focus_search(self) -> None:
+        self._search.setFocus()
+        self._search.selectAll()
+
+    def _on_query(self, _text: str) -> None:
+        if self._search.text().strip():
+            self._search_timer.start()
+        else:
+            self._clear_search(keep_focus=True)
+
+    def _run_search(self) -> None:
+        """In a worker: the first search may read every conversation's file."""
+        query = self._search.text()
+        self._search_seq += 1
+        seq = self._search_seq
+
+        def work():
+            try:
+                hits = self._api.find(query)
+            except Exception as e:                # noqa: BLE001 — shown, never raised
+                hits = e
+            self._search_done.emit(seq, hits)
+        threading.Thread(target=work, daemon=True, name="memory-search").start()
+
+    def _show_hits(self, seq: int, hits) -> None:
+        if seq != self._search_seq or not self._search.text().strip():
+            return                                # an older search, or cleared since
+        while self._hits_lay.count() > 1:         # all but the stretch at the end
+            item = self._hits_lay.takeAt(0)
+            if item.widget() is not None:
+                item.widget().hide()
+                item.widget().deleteLater()
+        query = self._search.text().strip()
+        if isinstance(hits, Exception):
+            self._no_hit.setText(f"La recherche a échoué : {html.escape(str(hits))}")
+            hits = []
+        else:
+            self._no_hit.setText(f"Rien sur « {html.escape(query)} » dans les faits, "
+                                 f"les titres, les résumés ni les phrases des conversations.")
+        self._add_hit_rows(seq, hits, self._api.fold(query).split(), 0)
+        self._results.title.setText(f"RÉSULTATS  ·  {len(hits)}{'+' if len(hits) >= 80 else ''}")
+        self._no_hit.setVisible(not hits)
+        self._hits_scroll.setVisible(bool(hits))
+        self._hits_scroll.verticalScrollBar().setValue(0)
+        self._results.show()
+        self._results.raise_()
+        self._toast.raise_()
+        self._place_overlays()
+
+    _HIT_CHUNK = 15
+
+    def _add_hit_rows(self, seq: int, hits: list, words: list[str], start: int) -> None:
+        """The rows, fifteen at a time, one turn of the event loop apart:
+        laying out sixty rows of wrapped text at once held the window for a
+        sixth of a second."""
+        if seq != self._search_seq:
+            return                                # another search since
+        for i in range(start, min(start + self._HIT_CHUNK, len(hits))):
+            row = _HitRow(hits[i], words, self.assistant_name)
+            row.clicked.connect(self._open_hit)
+            self._hits_lay.insertWidget(i, row)
+        if start + self._HIT_CHUNK < len(hits):
+            QTimer.singleShot(0, lambda: self._add_hit_rows(seq, hits, words,
+                                                            start + self._HIT_CHUNK))
+        elif start:
+            self._place_overlays()                # the card may grow with the last rows
+
+    def _open_hit(self, hit) -> None:
+        """A fact, a title or a summary: the view goes to its block and lights
+        it. A sentence: its conversation is reopened, at that sentence."""
+        self._select(hit.block_id)
+        if hit.where == "turn":
+            self.turn_picked.emit(hit.block_id, hit.text, self._search.text().strip())
+
+    def _open_first_hit(self) -> None:
+        for i in range(self._hits_lay.count()):
+            row = self._hits_lay.itemAt(i).widget()
+            if isinstance(row, _HitRow):
+                self._open_hit(row.hit)
+                return
+
+    def _clear_search(self, keep_focus: bool = False) -> None:
+        self._search_seq += 1                     # an answer on its way is dropped
+        self._search_timer.stop()
+        if self._search.text():
+            self._search.blockSignals(True)
+            self._search.clear()
+            self._search.blockSignals(False)
+        self._results.hide()
+        if not keep_focus:
+            self._view.setFocus()
+        self._place_overlays()
 
     # ── Reading the file ──
     def _reload(self) -> None:
@@ -6097,6 +7781,11 @@ class MemoryGraphPage(QWidget):
             placed[block.id] = (spot.x(), spot.y())
         for link in graph["links"]:
             self._scene.add_edge(link["a"], link["b"])
+        for data in graph.get("groups", []):
+            group = _GraphGroup(data)
+            self._scene.add_group(group, data["members"])
+            if data.get("collapsed"):
+                group.set_collapsed(True)
         if self._current in self._scene.blocks:
             self._scene.blocks[self._current].current = True
         self._placed = {bid: (b.pos().x(), b.pos().y()) for bid, b in self._scene.blocks.items()}
@@ -6108,11 +7797,13 @@ class MemoryGraphPage(QWidget):
             self._scene.blocks[kept_id].setSelected(True)
         self._show_selected()
         self._after_change()
+        self._compute_hints()
 
     def _free_spot(self) -> QPointF:
         """The first place on a grid of three columns where no block is —
         three, so a new graph is still legible when it is all in view."""
         taken = [b.sceneBoundingRect() for b in self._scene.blocks.values()]
+        taken += [g.scene_frame() for g in self._scene.groups.values()]
         k = 0
         while True:
             x, y = (k % 3) * (_GB_W + 80), (k // 3) * (_GB_H + 70)
@@ -6147,9 +7838,12 @@ class MemoryGraphPage(QWidget):
         n, m = len(self._scene.blocks), len(self._scene.edges)
         facts = sum(1 for b in self._scene.blocks.values() if b.is_fact)
         talks = n - facts
+        k = len(self._scene.groups)
         self._count.setText(f"{facts} FAIT{'S' if facts > 1 else ''}  ·  "
                             f"{talks} CONVERSATION{'S' if talks > 1 else ''}  ·  "
-                            f"{m} LIEN{'S' if m > 1 else ''}")
+                            f"{m} LIEN{'S' if m > 1 else ''}"
+                            + (f"  ·  {k} GROUPE{'S' if k > 1 else ''}" if k else ""))
+        self._count.setToolTip(self._count.text())    # whole, if a narrow window cuts it
         rect = self._scene.blocks_rect()
         self._scene.setSceneRect((rect if not rect.isNull() else QRectF(0, 0, 1, 1))
                                  .adjusted(-2400, -2400, 2400, 2400))
@@ -6202,6 +7896,8 @@ class MemoryGraphPage(QWidget):
         block = self._scene.blocks.get(bid)
         if block is None:
             return
+        if block.group is not None and block.group.collapsed:
+            self._toggle_group(block.group.id)          # a memory found inside a folded group
         self._scene.clearSelection()
         block.setSelected(True)
         self._view.centerOn(block)
@@ -6313,6 +8009,24 @@ class MemoryGraphPage(QWidget):
 
     def _on_moved(self) -> None:
         now = {bid: (b.pos().x(), b.pos().y()) for bid, b in self._scene.blocks.items()}
+        # A block dropped into a group's frame joins it; dropped out of every
+        # frame, it leaves its group (#21). Blocks a frame carried along are
+        # still inside it: nothing changes for them.
+        for bid, pos in now.items():
+            block = self._scene.blocks[bid]
+            if self._placed.get(bid) == pos or not block.isVisible():
+                continue
+            home = self._scene.group_at(block.sceneBoundingRect().center())
+            if home is not block.group:
+                old = block.group
+                self._scene.join(bid, home)
+                self._api.set_group_of(bid, home.id if home else "")
+                if home is not None:
+                    self._toast.show_message(f"{self._name(block.title)} rejoint le groupe "
+                                             f"{self._name(home.name)}.", home.colour)
+                elif old is not None:
+                    self._toast.show_message(f"{self._name(block.title)} quitte le groupe "
+                                             f"{self._name(old.name)}.", C.TEXT_MED)
         # A block dropped somewhere new may now sit on a link, or have left
         # room for a shorter one: those links find their way again.
         zones = []
@@ -6334,19 +8048,64 @@ class MemoryGraphPage(QWidget):
     def _view_all(self) -> None:
         self._view.fit_all()
 
+    @staticmethod
+    def _layout(blocks: list[_GraphBlock], edges) -> list[QPointF]:
+        """Where `blocks` go when arranged among themselves (top-left corners),
+        the linked ones close together."""
+        index = {b.id: i for i, b in enumerate(blocks)}
+        pairs = [(index[e.a.id], index[e.b.id]) for e in edges
+                 if e.a.id in index and e.b.id in index]
+        ends = _arrange_layout([(b.x() + _GB_W / 2, b.y() + _GB_H / 2) for b in blocks], pairs)
+        return [QPointF(x - _GB_W / 2, y - _GB_H / 2) for x, y in ends]
+
     def _arrange(self) -> None:
         """RÉORGANISER: linked blocks move close together, the others around
-        them — animated, then kept."""
-        blocks = list(self._scene.blocks.values())
-        if len(blocks) < 2 or (self._arrange_anim is not None
-                               and self._arrange_anim.state() == QVariantAnimation.State.Running):
+        them — animated, then kept. A group stays a group (#21): its blocks
+        are arranged inside its frame, which fits round them; the blocks of
+        no group are arranged apart, clear of every frame. A folded group is
+        left as it is."""
+        if self._arrange_anim is not None and \
+                self._arrange_anim.state() == QVariantAnimation.State.Running:
+            return
+        moving: list[_GraphBlock] = []
+        goals: list[QPointF] = []
+        sizes: dict[_GraphGroup, tuple[float, float]] = {}
+        pad, head = 24.0, _GraphGroup._HEAD + 16.0
+        for g in self._scene.groups.values():
+            if g.collapsed or not g.members:
+                continue
+            spots = self._layout(g.members, self._scene.edges)
+            x0 = min(s.x() for s in spots)
+            y0 = min(s.y() for s in spots)
+            shift = g.pos() + QPointF(pad, head) - QPointF(x0, y0)
+            spots = [s + shift for s in spots]
+            sizes[g] = (max(s.x() for s in spots) + _GB_W + pad - g.x(),
+                        max(s.y() for s in spots) + _GB_H + pad - g.y())
+            moving += g.members
+            goals += spots
+        free = [b for b in self._scene.blocks.values() if b.group is None]
+        if len(free) + len(moving) < 2:
             self._view_all()
             return
-        index = {b.id: i for i, b in enumerate(blocks)}
-        pairs = [(index[e.a.id], index[e.b.id]) for e in self._scene.edges]
-        ends = _arrange_layout([(b.x() + _GB_W / 2, b.y() + _GB_H / 2) for b in blocks], pairs)
+        if free:
+            spots = self._layout(free, self._scene.edges)
+            frames = QRectF()
+            for g in self._scene.groups.values():
+                w, h = sizes.get(g, (g.frame().width(), g.frame().height()))
+                frames = frames.united(QRectF(g.x(), g.y(), w, h))
+            if not frames.isNull():
+                box = QRectF()
+                for s in spots:
+                    box = box.united(QRectF(s, QSizeF(_GB_W, _GB_H)))
+                if box.intersects(frames.adjusted(-40, -40, 40, 40)):
+                    d = QPointF(frames.left() - box.left(), frames.bottom() + 80 - box.top())
+                    spots = [s + d for s in spots]
+            moving += free
+            goals += spots
+        blocks = moving
         starts = [b.pos() for b in blocks]
-        goals = [QPointF(x - _GB_W / 2, y - _GB_H / 2) for x, y in ends]
+        for g, (w, h) in sizes.items():
+            g.set_size(w, h)                       # the frame fits round its blocks
 
         def step(t):
             for block, s, g in zip(blocks, starts, goals):
@@ -6359,15 +8118,272 @@ class MemoryGraphPage(QWidget):
         anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         anim.valueChanged.connect(step)
         anim.finished.connect(self._on_moved)
+        anim.finished.connect(lambda: self._save_frames(list(sizes)))
         anim.finished.connect(self._view_all)
         self._arrange_anim = anim
         anim.start()
+
+    def _save_frames(self, groups: list[_GraphGroup]) -> None:
+        for g in groups:
+            self._api.update_group(g.id, rect=[g.x(), g.y(), g.w, g.h])
+        self._stamp = self._api.stamp()
+
+    # ── Groups (#21) ──
+    @staticmethod
+    def _menu(parent: QWidget) -> QMenu:
+        menu = QMenu(parent)
+        menu.setStyleSheet(f"""
+            QMenu {{ background: {C.PANEL2}; color: {C.TEXT};
+                border: 1px solid {C.BORDER_B}; padding: 4px; }}
+            QMenu::item {{ padding: 6px 22px 6px 14px; border-radius: 4px; }}
+            QMenu::item:selected {{ background: {C.PRI_GHO}; color: {C.WHITE}; }}
+            QMenu::item:disabled {{ color: {C.TEXT_DIM}; }}
+            QMenu::separator {{ height: 1px; background: {C.BORDER}; margin: 4px 8px; }}
+        """)
+        return menu
+
+    @staticmethod
+    def _dot(colour: str) -> QIcon:
+        pix = QPixmap(12, 12)
+        pix.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pix)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(qcol(colour))
+        p.drawEllipse(QRectF(1, 1, 10, 10))
+        p.end()
+        return QIcon(pix)
+
+    _COLOUR_NAMES = {"PRI": "Accent", "PURPLE": "Violet", "GREEN": "Vert",
+                     "ACC": "Orange", "ACC2": "Ambre", "RED": "Rouge"}
+
+    def _on_menu(self, screen: QPoint, pos: QPointF) -> None:
+        """The right button: what a group, a block or the background offers."""
+        sc = self._scene
+        block = next((i for i in sc.items(pos) if isinstance(i, _GraphBlock) and i.isVisible()), None)
+        group = None if block else (
+            next((i for i in sc.items(pos) if isinstance(i, _GraphGroup)), None) or sc.group_at(pos))
+        chosen = [b for b in sc.selectedItems() if isinstance(b, _GraphBlock) and b.isVisible()]
+        menu = self._menu(self)
+        if group is not None:
+            menu.addSection(group.name)
+            menu.addAction("Renommer…").triggered.connect(lambda: self._rename_group(group.id))
+            colours = menu.addMenu("Couleur")
+            colours.setStyleSheet(menu.styleSheet())
+            for key in self._api.GROUP_COLOURS:
+                act = colours.addAction(self._dot(getattr(C, key)),
+                                        ("●  " if key == group.data.get("color") else "")
+                                        + self._COLOUR_NAMES[key])
+                act.triggered.connect(lambda _=False, k=key: self._recolour_group(group.id, k))
+            menu.addAction("Déplier" if group.collapsed else "Replier").triggered.connect(
+                lambda: self._toggle_group(group.id))
+            menu.addSeparator()
+            menu.addAction("Supprimer le groupe (les souvenirs restent)").triggered.connect(
+                lambda: self._delete_group(group.id))
+        else:
+            if block is not None and block.group is not None:
+                menu.addAction(f"Retirer du groupe « {_short(block.group.name, 28)} »") \
+                    .triggered.connect(lambda: self._leave_group(block.id))
+            if chosen:
+                menu.addAction(f"Grouper la sélection ({len(chosen)})").triggered.connect(
+                    lambda: self._group_selection(chosen))
+            elif block is not None:
+                menu.addAction("Nouveau groupe avec ce souvenir").triggered.connect(
+                    lambda: self._group_selection([block]))
+            if block is None:
+                menu.addAction("Nouveau groupe ici").triggered.connect(lambda: self._group_here(pos))
+            if not chosen:
+                tip = menu.addAction("Maj + glisser : sélectionner plusieurs blocs")
+                tip.setEnabled(False)
+        menu.exec(screen)
+
+    def _new_group(self, rect: QRectF, members: list[str]) -> None:
+        colours = self._api.GROUP_COLOURS
+        colour = colours[(len(self._scene.groups) + 1) % len(colours)]   # violet first
+        data = self._api.add_group("Nouveau groupe", colour,
+                                   [rect.x(), rect.y(), rect.width(), rect.height()], members)
+        group = _GraphGroup(data)
+        self._scene.add_group(group, data["members"])
+        self._stamp = self._api.stamp()
+        self._after_change()
+        self._rename_group(data["id"])
+
+    def _group_here(self, pos: QPointF) -> None:
+        """A frame where the right button was, taking the free blocks under it."""
+        rect = QRectF(pos.x() - 24, pos.y() - 24, 2 * _GB_W + 96, _GB_H + 110)
+        inside = [b.id for b in self._scene.blocks.values()
+                  if b.isVisible() and b.group is None
+                  and rect.contains(b.sceneBoundingRect().center())]
+        self._new_group(rect, inside)
+
+    def _group_selection(self, blocks: list[_GraphBlock]) -> None:
+        box = QRectF()
+        for b in blocks:
+            box = box.united(QRectF(b.pos(), QSizeF(_GB_W, _GB_H)))
+        self._new_group(box.adjusted(-24, -(_GraphGroup._HEAD + 16), 24, 24), [b.id for b in blocks])
+
+    def _rename_group(self, gid: str) -> None:
+        """The group's name, typed in place over its title bar: Entrée keeps
+        it, Échap leaves it as it was."""
+        group = self._scene.groups.get(gid)
+        if group is None:
+            return
+        if self._group_edit is not None:
+            self._group_edit.deleteLater()
+        edit = _InlineEdit(group.name, self._view.viewport())
+        edit.setFont(_display(10, QFont.Weight.Bold))
+        edit.setStyleSheet(f"QLineEdit {{ background: {C.INPUT}; color: {C.WHITE}; "
+                           f"border: 1px solid {group.colour}; border-radius: 4px; padding: 0 6px; }}")
+        zoom = self._view.transform().m11()
+        at = self._view.mapFromScene(group.scenePos() + QPointF(8, 2))
+        edit.setGeometry(at.x(), at.y(), int(max(200, min(360, group.frame().width() * zoom - 48))), 26)
+        done = {"yet": False}
+
+        def finish(keep: bool) -> None:
+            if done["yet"]:
+                return
+            done["yet"] = True
+            name = " ".join(edit.text().split())
+            edit.hide()
+            edit.deleteLater()
+            self._group_edit = None
+            if keep and name and name != group.name:
+                data = self._api.update_group(gid, name=name)
+                if data is not None:
+                    group.data["name"] = data["name"]
+                    group.update()
+                    self._stamp = self._api.stamp()
+                    self._toast.show_message(f"Groupe renommé {self._name(data['name'])}.",
+                                             group.colour)
+
+        edit.returnPressed.connect(lambda: finish(True))
+        edit.editingFinished.connect(lambda: finish(True))
+        edit.cancelled.connect(lambda: finish(False))
+        edit.show()
+        edit.selectAll()
+        edit.setFocus()
+        self._group_edit = edit
+
+    def _recolour_group(self, gid: str, colour: str) -> None:
+        group = self._scene.groups.get(gid)
+        if group is None or self._api.update_group(gid, colour=colour) is None:
+            return
+        group.data["color"] = colour
+        group.update()
+        self._stamp = self._api.stamp()
+
+    def _toggle_group(self, gid: str) -> None:
+        group = self._scene.groups.get(gid)
+        if group is None:
+            return
+        if not group.collapsed and any(b.isSelected() for b in group.members):
+            self._scene.clearSelection()
+        group.set_collapsed(not group.collapsed)
+        self._api.update_group(gid, collapsed=group.collapsed)
+        self._stamp = self._api.stamp()
+        self._after_change()
+
+    def _delete_group(self, gid: str) -> None:
+        group = self._scene.groups.get(gid)
+        if group is None:
+            return
+        n = len(group.members)
+        self._api.delete_group(gid)
+        self._scene.remove_group(gid)
+        self._stamp = self._api.stamp()
+        self._toast.show_message(f"Groupe {self._name(group.name)} supprimé — ses {n} souvenir(s) "
+                                 f"restent dans le graphe.", C.TEXT_MED)
+        self._after_change()
+
+    def _leave_group(self, bid: str) -> None:
+        block = self._scene.blocks.get(bid)
+        if block is None or block.group is None:
+            return
+        old = block.group
+        self._scene.join(bid, None)
+        self._api.set_group_of(bid, "")
+        self._stamp = self._api.stamp()
+        self._toast.show_message(f"{self._name(block.title)} quitte le groupe "
+                                 f"{self._name(old.name)}.", C.TEXT_MED)
+
+    def _on_group_changed(self, gid: str, resized: bool) -> None:
+        """A frame dropped somewhere new (its blocks came along), or resized:
+        then it holds exactly the free blocks inside it, and its own."""
+        group = self._scene.groups.get(gid)
+        if group is None:
+            return
+        members = None
+        if resized:
+            frame = group.scene_frame()
+            inside = [b for b in self._scene.blocks.values()
+                      if b.isVisible() and b.group in (None, group)
+                      and frame.contains(b.sceneBoundingRect().center())]
+            for b in list(group.members):
+                if b not in inside:
+                    self._scene.join(b.id, None)
+            for b in inside:
+                self._scene.join(b.id, group)
+            members = [b.id for b in group.members]
+        self._api.update_group(gid, rect=[group.x(), group.y(), group.w, group.h], members=members)
+        self._on_moved()                       # saves where its blocks are now
+
+    # ── Suggested links (#20) ──
+    def _show_hints_btn(self) -> None:
+        self._hints_btn.setText("SUGGESTIONS : OUI" if self._hints_on else "SUGGESTIONS : NON")
+
+    def _toggle_hints(self) -> None:
+        from memory.config_manager import _patch_config
+        self._hints_on = not self._hints_on
+        _patch_config(graph_suggestions=self._hints_on)
+        self._show_hints_btn()
+        self._compute_hints()
+
+    def _compute_hints(self) -> None:
+        """The suggestions for the graph as it is now, from a worker."""
+        self._hint_seq += 1
+        if not self._hints_on:
+            self._scene.set_hints([])
+            return
+        seq = self._hint_seq
+
+        def work():
+            try:
+                found = self._api.suggest()
+            except Exception as e:                 # noqa: BLE001 — no hints, said in the console
+                print(f"[Graph] suggestions failed: {e}")
+                found = []
+            self._hints_done.emit(seq, found)
+        threading.Thread(target=work, daemon=True, name="graph-hints").start()
+
+    def _show_hints(self, seq: int, found) -> None:
+        if seq == self._hint_seq and self._hints_on:
+            self._scene.set_hints(found)
+
+    def _on_hint(self, a: str, b: str, yes: bool) -> None:
+        """✓ links the pair (as a drawn link would); ✕ turns it down for good."""
+        if yes:
+            self._on_link(a, b)
+            return
+        A, B = self._scene.blocks.get(a), self._scene.blocks.get(b)
+        self._api.reject(a, b)
+        self._scene.drop_hint(a, b)
+        self._stamp = self._api.stamp()
+        if A is not None and B is not None:
+            self._toast.show_message(f"Suggestion écartée : {self._name(A.title)} et "
+                                     f"{self._name(B.title)} ne seront plus proposés.", C.TEXT_MED)
 
     # ── The conversation going on ──
     def _on_block_clicked(self, bid: str) -> None:
         block = self._scene.blocks.get(bid)
         if block is not None and not block.is_fact and bid != self._current:
             self.conversation_picked.emit(bid)
+
+    def after_erase(self) -> None:
+        """MES DONNÉES erased everything: no block, no result, nothing selected."""
+        self._clear_search()
+        self._scene.clearSelection()
+        self._current = ""
+        self._reload()
 
     def set_current(self, bid: str) -> None:
         """`bid` is the conversation going on ('' for one not saved yet): its
@@ -6570,22 +8586,229 @@ class _LabChip(QFrame):
             self.clicked.emit(self.key)
 
 
+class _LabCharts(QWidget):
+    """Three charts under a comparison of LABORATOIRE, side by side:
+        TEMPS MOYEN       a bar per version (its mean), its min–max as a whisker
+        AU FIL DES ESSAIS each version's time along the lab's history
+        MÉMOIRE MAX       a bar per version (peak memory of its runs)
+    Everything comes from runs.jsonl — the comparison shown and the lab's
+    history (lab.history) — never an estimate: a version with no figure has
+    no bar. Colours are read from C at paint time (both themes)."""
+
+    H = 196
+    GAP = 18
+
+    def __init__(self, api, parent=None):
+        super().__init__(parent)
+        self._api = api
+        self._results: list[dict] = []
+        self._history: list[dict] = []       # oldest first
+        self.setFixedHeight(self.H)
+        self.setMinimumWidth(420)
+
+    def set_data(self, rec: dict | None, history: list[dict]) -> None:
+        """rec: a comparison record; history: lab.history() (newest first)."""
+        self._results = list((rec or {}).get("results") or [])
+        self._history = list(reversed(history))
+        self.setVisible(bool(self._results))
+        self.update()
+
+    @staticmethod
+    def _series_colours() -> list[str]:
+        return [C.PRI, C.ACC2, C.GREEN, C.PURPLE]
+
+    def _time_of(self, r: dict) -> float:
+        return float(r.get("mean", r.get("median", 0.0)))
+
+    def paintEvent(self, _e):
+        if not self._results:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w = (self.width() - 2 * self.GAP) / 3
+        panels = [QRectF(i * (w + self.GAP), 0, w, self.H) for i in range(3)]
+        self._paint_times(p, panels[0])
+        self._paint_trend(p, panels[1])
+        self._paint_memory(p, panels[2])
+        p.end()
+
+    # ── Pieces shared by the three ──
+    def _frame(self, p: QPainter, box: QRectF, title: str) -> QRectF:
+        """The panel's title and base line; returns the plotting area."""
+        f = _font(7, QFont.Weight.Bold)
+        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.0)
+        p.setFont(f)
+        p.setPen(QColor(C.TEXT_DIM))
+        p.drawText(QRectF(box.left(), box.top(), box.width(), 16),
+                   Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, title)
+        plot = QRectF(box.left() + 2, box.top() + 34, box.width() - 4, box.height() - 34 - 26)
+        p.setPen(QPen(QColor(C.BORDER), 1))
+        p.drawLine(QPointF(plot.left(), plot.bottom()), QPointF(plot.right(), plot.bottom()))
+        return plot
+
+    def _note(self, p: QPainter, plot: QRectF, text: str) -> None:
+        p.setFont(_font(8))
+        p.setPen(QColor(C.TEXT_DIM))
+        p.drawText(plot, Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, text)
+
+    def _bars(self, p: QPainter, plot: QRectF, values: list[float | None], top: float,
+              colours: list[QColor], labels: list[str]) -> list[QRectF]:
+        """One bar per value (None: no bar) on plot, scaled to `top`; the
+        version's name under it, its figure above. Returns each slot."""
+        n = max(1, len(values))
+        slot_w = plot.width() / n
+        bar_w = min(34.0, slot_w * 0.46)
+        slots = []
+        fm = QFontMetricsF(_font(7))
+        for i, (v, colour, label) in enumerate(zip(values, colours, labels)):
+            slot = QRectF(plot.left() + i * slot_w, plot.top(), slot_w, plot.height())
+            slots.append(slot)
+            p.setFont(_mono(7))
+            p.setPen(QColor(C.TEXT_MED))
+            name = fm.elidedText(self._results[i]["target"], Qt.TextElideMode.ElideMiddle, slot_w - 4)
+            p.drawText(QRectF(slot.left(), plot.bottom() + 4, slot_w, 14),
+                       Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop, name)
+            if v is None:
+                p.setFont(_font(7))
+                p.setPen(QColor(C.TEXT_DIM))
+                p.drawText(QRectF(slot.left(), plot.bottom() - 18, slot_w, 14),
+                           Qt.AlignmentFlag.AlignHCenter, "—")
+                continue
+            h = max(1.5, plot.height() * v / top) if top > 0 else 1.5
+            bar = QRectF(slot.center().x() - bar_w / 2, plot.bottom() - h, bar_w, h)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(colour)
+            p.drawRoundedRect(bar, 2, 2)
+            p.setFont(_font(7, QFont.Weight.Bold))
+            p.setPen(QColor(C.WHITE))
+            p.drawText(QRectF(slot.left(), bar.top() - 16, slot_w, 14),
+                       Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom, label)
+        return slots
+
+    # ── The three charts ──
+    def _paint_times(self, p: QPainter, box: QRectF) -> None:
+        plot = self._frame(p, box, "TEMPS MOYEN · MIN–MAX")
+        res = self._results
+        top = max(r["max"] for r in res) * 1.18 or 1.0
+        fastest = min((self._time_of(r) for r in res if r["ok"]), default=None)
+        colours = []
+        for r in res:
+            c = QColor(C.RED if not r["ok"] else C.PRI)
+            if r["ok"] and self._time_of(r) != fastest:
+                c.setAlpha(120)
+            colours.append(c)
+        fmt = self._api.fmt_seconds
+        slots = self._bars(p, plot, [self._time_of(r) for r in res], top, colours,
+                           ["" for _ in res])
+        # The whisker: from the fastest run to the slowest, and the mean's figure.
+        p.setPen(QPen(QColor(C.TEXT_MED), 1))
+        for r, slot in zip(res, slots):
+            x = slot.center().x()
+            y1 = plot.bottom() - plot.height() * r["min"] / top
+            y2 = plot.bottom() - plot.height() * r["max"] / top
+            p.drawLine(QPointF(x, y1), QPointF(x, y2))
+            for y in (y1, y2):
+                p.drawLine(QPointF(x - 5, y), QPointF(x + 5, y))
+            p.setFont(_font(7, QFont.Weight.Bold))
+            p.setPen(QColor(C.WHITE))
+            p.drawText(QRectF(slot.left(), y2 - 16, slot.width(), 14),
+                       Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom,
+                       fmt(self._time_of(r)))
+            p.setPen(QPen(QColor(C.TEXT_MED), 1))
+
+    def _paint_trend(self, p: QPainter, box: QRectF) -> None:
+        plot = self._frame(p, box, "AU FIL DES ESSAIS")
+        targets = [r["target"] for r in self._results][:4]
+        # Each record of the history where a version ran without error is a
+        # step of the x axis: a comparison (its mean) or a run of that file.
+        steps: list[dict[str, float]] = []
+        for rec in self._history:
+            point = {}
+            if rec.get("kind") == "compare":
+                for r in rec.get("results") or []:
+                    if r.get("target") in targets and r.get("ok"):
+                        point[r["target"]] = self._time_of(r)
+            elif (rec.get("kind") == "run" and rec.get("target") in targets
+                  and rec.get("exit") == 0 and not rec.get("timed_out") and not rec.get("stopped")):
+                point[rec["target"]] = float(rec.get("seconds") or 0.0)
+            if point:
+                steps.append(point)
+        steps = steps[-30:]
+        if not steps:
+            self._note(p, plot, "Aucune exécution réussie à suivre.")
+            return
+        top = max(v for s in steps for v in s.values()) * 1.15 or 1.0
+        n = len(steps)
+
+        def at(i: int, v: float) -> QPointF:
+            x = plot.left() + (plot.width() * (i + 0.5) / n)
+            return QPointF(x, plot.bottom() - plot.height() * v / top)
+
+        colours = self._series_colours()
+        for k, t in enumerate(targets):
+            pts = [at(i, s[t]) for i, s in enumerate(steps) if t in s]
+            colour = QColor(colours[k % len(colours)])
+            if len(pts) > 1:
+                p.setPen(QPen(colour, 1.5))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawPolyline(QPolygonF(pts))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(colour)
+            for pt in pts:
+                p.drawEllipse(pt, 2.6, 2.6)
+        p.setFont(_font(7))
+        p.setPen(QColor(C.TEXT_DIM))
+        p.drawText(QRectF(plot.left(), plot.top() - 16, plot.width(), 14),
+                   Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom,
+                   f"max {self._api.fmt_seconds(top / 1.15)}  ·  {n} essai{'s' if n > 1 else ''}")
+        # The legend under the axis: a coloured square and the version's name.
+        fm = QFontMetricsF(_mono(7))
+        x = plot.left()
+        each = plot.width() / max(1, len(targets))
+        for k, t in enumerate(targets):
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(colours[k % len(colours)]))
+            p.drawRect(QRectF(x, plot.bottom() + 8, 7, 7))
+            p.setFont(_mono(7))
+            p.setPen(QColor(C.TEXT_MED))
+            p.drawText(QRectF(x + 11, plot.bottom() + 4, each - 14, 14),
+                       Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop,
+                       fm.elidedText(t, Qt.TextElideMode.ElideMiddle, each - 14))
+            x += each
+
+    def _paint_memory(self, p: QPainter, box: QRectF) -> None:
+        plot = self._frame(p, box, "MÉMOIRE MAX")
+        peaks = [r.get("peak_mb") for r in self._results]
+        if not any(peaks):
+            self._note(p, plot, "Pas mesurée pour cette comparaison "
+                                "(Windows, ou faite avant cette version de Jarvis).")
+            return
+        top = max(v for v in peaks if v) * 1.18
+        colour = QColor(C.ACC2)
+        self._bars(p, plot, peaks, top, [colour] * len(peaks),
+                   [self._api.fmt_mb(v) if v else "" for v in peaks])
+
+
 class LabPage(QWidget):
     """LABORATOIRE: environments of their own, where code is tried without
     touching the computer. actions/lab.py does the work; Jarvis's `lab` tool
     and this page share it, so what one does the other shows as it happens.
 
     The strip at the top lists the labs; + NOUVEAU LABO designs one in a few
-    clicks: a model, or a language, an isolation level (the safest the
-    computer offers is marked), packages picked among suggestions, the
-    internet while scripts run, a time limit.
+    clicks: a template (lab.TEMPLATES: Flask, FastAPI, React + Vite…), or a
+    language, an isolation level (the safest the computer offers is marked),
+    packages picked among suggestions, the internet while scripts run, a
+    time limit.
 
-    Below, the bench of the lab selected: its packages (add, remove), its
-    files in an editor, ▶ EXÉCUTER with the output as it comes, ⇄ COMPARER to
-    run two versions or more side by side (median time, same output or not),
-    and its history. Long work runs on a thread; its lines come back through
-    lab.subscribe(), and the page reads the labs again every two seconds
-    while it is on screen — a file changed outside shows too."""
+    Below, the bench of the lab selected: its packages (add, remove), for a
+    web template its server (▶ LANCER LE SERVEUR, then OUVRIR in the
+    browser, on 127.0.0.1 only), its files in an editor, ▶ EXÉCUTER with the
+    output as it comes, ⇄ COMPARER to run two versions or more side by side
+    (time, memory, same output or not — with charts, _LabCharts, drawn from
+    runs.jsonl only), and its history. Long work runs on a thread; its lines
+    come back through lab.subscribe(), and the page reads the labs again
+    every two seconds while it is on screen — a file changed outside shows
+    too."""
 
     back = pyqtSignal()
     message = pyqtSignal(str)              # one line for the activity log
@@ -6594,11 +8817,6 @@ class LabPage(QWidget):
     _found = pyqtSignal(object)            # lab.isolations() answered
     _created = pyqtSignal(str)             # a lab was made: put it on the bench
 
-    _PRESETS = (("Python · données", "python", "numpy, pandas"),
-                ("Python · web / API", "python", "requests, httpx"),
-                ("Python · tests", "python", "pytest"),
-                ("Node.js · API", "node", "express"),
-                ("Script shell", "shell", ""))
     _ISO_TEXT = {
         "docker": "Le plus étanche : le code ne voit que le dossier du labo. "
                   "1 Go de mémoire, 2 processeurs.",
@@ -6608,7 +8826,7 @@ class LabPage(QWidget):
                   "et peut lire tes fichiers.",
     }
     _TIMEOUTS = ((30, "30 s"), (60, "1 min"), (300, "5 min"))
-    _KIND_GLYPH = {"run": "▶", "compare": "⇄", "install": "+", "setup": "⚙"}
+    _KIND_GLYPH = {"run": "▶", "compare": "⇄", "install": "+", "setup": "⚙", "serve": "◎"}
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -6629,7 +8847,8 @@ class LabPage(QWidget):
         self._lines: list[tuple[str, str | None]] = []
         self._lines_lock = threading.Lock()
         self._mine: set[str] = set()           # labs whose work this page started
-        self._pick = {"runtime": "python", "isolation": "", "network": False, "timeout": 60}
+        self._pick = {"runtime": "python", "isolation": "", "network": False, "timeout": 60,
+                      "template": ""}
         self.setObjectName("LabPage")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(f"QWidget#LabPage {{ background: {C.BG}; }}")
@@ -6865,12 +9084,17 @@ class LabPage(QWidget):
         body.addWidget(self._label("MODÈLES"))
         presets = QGridLayout()
         presets.setSpacing(6)
-        for i, (title, runtime, pkgs) in enumerate(self._PRESETS):
-            b = self._chip(title, checkable=False)
-            b.setToolTip(f"{self._api.RUNTIMES[runtime]['label']}"
-                         + (f" avec {pkgs}" if pkgs else ""))
-            b.clicked.connect(lambda _=False, r=runtime, p=pkgs, t=title: self._apply_preset(t, r, p))
-            presets.addWidget(b, i // 3, i % 3)
+        self._tpl_chips: dict[str, QPushButton] = {}
+        for i, (key, tpl) in enumerate(self._api.TEMPLATES.items()):
+            b = self._chip(tpl["label"])
+            pkgs = ", ".join(tpl["packages"])
+            b.setToolTip(f"{tpl['about']}.\n{self._api.RUNTIMES[tpl['runtime']]['label']}"
+                         + (f" avec {pkgs}" if pkgs else ", sans paquet")
+                         + (" · serveur web sur 127.0.0.1" if "port" in tpl else "")
+                         + "\nUn second clic le retire.")
+            b.clicked.connect(lambda _=False, k=key: self._apply_template(k))
+            presets.addWidget(b, i // 4, i % 4)
+            self._tpl_chips[key] = b
         body.addLayout(presets)
 
         body.addWidget(self._label("NOM"))
@@ -6959,6 +9183,9 @@ class LabPage(QWidget):
         return self._unique_name(f"Labo {len(self._labs) + 1}")
 
     def _new_lab(self) -> None:
+        if self._pick["template"]:                     # each new lab starts without one
+            self._pick["template"] = ""
+            self._pkg_edit.clear()
         self._name_edit.setText(self._default_name())
         self._show_page(bench=False)
         self._designer_close.setVisible(bool(self._labs))
@@ -6973,17 +9200,34 @@ class LabPage(QWidget):
         if self._labs:
             self._show_bench(self._key or self._order[0])
 
-    def _apply_preset(self, title: str, runtime: str, packages: str) -> None:
-        self._pick["runtime"] = runtime
-        self._pkg_edit.setText(packages)
+    def _apply_template(self, key: str) -> None:
+        """A template picked (or, clicked again, dropped): its language, its
+        packages in the field, its name when the lab has no name of its own."""
+        api = self._api
+        labels = {t["label"] for t in api.TEMPLATES.values()}
+
+        def default_name(name: str) -> bool:
+            base = re.sub(r" \d+$", "", name)
+            return not name or bool(re.fullmatch(r"Labo \d+( \d+)?", name)) or base in labels
+
         name = self._name_edit.text().strip()
-        if not name or re.fullmatch(r"Labo \d+( \d+)?|.+ · .+", name):
-            self._name_edit.setText(self._unique_name(title))
+        if self._pick["template"] == key:              # dropped
+            self._pick["template"] = ""
+            self._pkg_edit.clear()
+            if default_name(name):
+                self._name_edit.setText(self._default_name())
+        else:
+            tpl = api.TEMPLATES[key]
+            self._pick["template"], self._pick["runtime"] = key, tpl["runtime"]
+            self._pkg_edit.setText(", ".join(tpl["packages"]))
+            if default_name(name):
+                self._name_edit.setText(self._unique_name(tpl["label"]))
         self._refresh_designer()
 
     def _pick_runtime(self, key: str) -> None:
         if key != self._pick["runtime"]:
             self._pick["runtime"] = key
+            self._pick["template"] = ""                # a template has its language
             self._pkg_edit.clear()
         self._refresh_designer()
 
@@ -7030,6 +9274,11 @@ class LabPage(QWidget):
                            "shell": "bash · sans paquets"}[key])
         if not api.runtime_ok(pick["runtime"], iso)[0]:
             pick["runtime"] = "python"                 # Python always runs
+        if pick["template"] and api.TEMPLATES[pick["template"]]["runtime"] != pick["runtime"]:
+            pick["template"] = ""                      # its language cannot run here
+        for key, b in self._tpl_chips.items():
+            b.setChecked(key == pick["template"])
+            b.setEnabled(api.runtime_ok(api.TEMPLATES[key]["runtime"], iso)[0])
         for key, tile in self._rt_tiles.items():
             tile.set_on(key == pick["runtime"])
         shell = pick["runtime"] == "shell"
@@ -7085,7 +9334,8 @@ class LabPage(QWidget):
         api, pick = self._api, self._pick
         iso = pick["isolation"]
         pkgs = [] if pick["runtime"] == "shell" else self._packages_typed()
-        parts = [f"{api.RUNTIMES[pick['runtime']]['label']} "
+        parts = ([f"modèle {api.TEMPLATES[pick['template']]['label']}"] if pick["template"] else []) + [
+                 f"{api.RUNTIMES[pick['runtime']]['label']} "
                  f"{api.runtime_version(pick['runtime'], iso or 'folder')}".strip(),
                  api.ISOLATIONS[iso]["label"] if iso else "isolation : vérification…",
                  (", ".join(pkgs) if pkgs else "aucun paquet"),
@@ -7105,7 +9355,8 @@ class LabPage(QWidget):
         def work():
             try:
                 lab = api.create(name, pick["runtime"], pick["isolation"], packages,
-                                 network=pick["network"], timeout=pick["timeout"])
+                                 network=pick["network"], timeout=pick["timeout"],
+                                 template=pick["template"])
             except api.LabError as e:
                 self._failed.emit("", str(e))
                 return
@@ -7178,6 +9429,22 @@ class LabPage(QWidget):
         self._lab_error.setWordWrap(True)
         self._lab_error.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         body.addWidget(self._lab_error)
+
+        # A web template's server: started here, opened in the browser.
+        self._serve_box = QWidget()
+        self._serve_box.setStyleSheet("background: transparent;")
+        row = QHBoxLayout(self._serve_box)
+        row.setContentsMargins(0, 2, 0, 2)
+        row.setSpacing(8)
+        self._serve_btn = self._primary("▶  LANCER LE SERVEUR", self._serve, h=28)
+        row.addWidget(self._serve_btn)
+        self._serve_url = self._shrinkable(_text_label(9, C.TEXT_MED))
+        self._serve_url.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        row.addWidget(self._serve_url, stretch=1)
+        self._open_btn = self._button("OUVRIR ↗", "Ouvrir l'adresse du serveur dans le navigateur",
+                                      self._open_server)
+        row.addWidget(self._open_btn)
+        body.addWidget(self._serve_box)
 
         self._pkgs_head = self._label("PAQUETS")
         body.addWidget(self._pkgs_head)
@@ -7365,6 +9632,8 @@ class LabPage(QWidget):
         self._verdict = _text_label(9, C.WHITE)
         self._verdict.setWordWrap(True)
         res.addWidget(self._verdict)
+        self._charts = _LabCharts(self._api)
+        res.addWidget(self._charts)
         self._results_box.hide()
         body.addWidget(self._results_box)
         return card
@@ -7477,6 +9746,7 @@ class LabPage(QWidget):
         self._lab_error.setText(error)
         self._lab_error.setVisible(bool(error))
         self._style_delete_lab()
+        self._fill_server(lab, working)
 
         shell = lab.runtime == "shell"
         for w in (self._pkgs_head, self._pkgs_box, self._pkgs_row):
@@ -7522,6 +9792,45 @@ class LabPage(QWidget):
             self._check_file_on_disk()
         self._fill_history(lab)
         self._set_working(bool(working))
+
+    def _fill_server(self, lab, working: str) -> None:
+        """The server row: shown for a web template; its address once it answers."""
+        api = self._api
+        target = api.serve_file(lab)
+        self._serve_box.setVisible(bool(target))
+        if not target:
+            return
+        url = api.serving(lab)
+        starting = working == "serveur en marche" and not url
+        if url:
+            self._serve_btn.setText("■  ARRÊTER LE SERVEUR")
+            self._serve_url.setText(f"{url}   ·   sur ce PC seulement")
+            self._serve_url.setStyleSheet(f"color: {C.GREEN}; background: transparent;")
+        else:
+            self._serve_btn.setText("DÉMARRAGE…" if starting else "▶  LANCER LE SERVEUR")
+            closed = lab.isolation != "folder"
+            self._serve_url.setText(
+                f"{target} — " + ("réseau coupé : seul ce PC y accède, par 127.0.0.1"
+                                  if closed else "écoute sur 127.0.0.1, sortie internet non coupée"))
+            self._serve_url.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        self._serve_url.setToolTip(self._serve_url.text())
+        self._serve_btn.setEnabled(bool(url) or (lab.status == "ready" and not working))
+        self._open_btn.setEnabled(bool(url))
+
+    def _serve(self) -> None:
+        lab = self._lab()
+        if lab is None:
+            return
+        if self._api.serving(lab):
+            self._api.stop(lab)
+            return
+        self._start("serveur", lambda lab: self._api.start_server(lab))
+
+    def _open_server(self) -> None:
+        lab = self._lab()
+        url = self._api.serving(lab) if lab is not None else ""
+        if url:
+            QDesktopServices.openUrl(QUrl(url))
 
     def _set_working(self, working: bool) -> None:
         lab = self._lab()
@@ -7874,6 +10183,11 @@ class LabPage(QWidget):
         new = key not in self._labs and key not in self._mine
         self._reload()
         lab = self._labs.get(key)
+        url = self._api.serving(lab) if text == "serve" and lab is not None else ""
+        if url:
+            self._toast.show_message(f"Serveur de <b style='color:{C.WHITE}'>« {html.escape(lab.name)} »"
+                                     f"</b> prêt : {html.escape(url)}", C.GREEN, "flask")
+            self.message.emit(f"SYS: Laboratoire « {lab.name} » — serveur sur {url}")
         if new and lab is not None:
             self._toast.show_message(f"Jarvis a créé le labo <b style='color:{C.WHITE}'>"
                                      f"« {html.escape(lab.name)} »</b>.", C.PURPLE, "flask")
@@ -7904,7 +10218,7 @@ class LabPage(QWidget):
         if not rec or not rec.get("results"):
             self._results_box.hide()
             return
-        heads = ("VERSION", "ÉTAT", "MÉDIANE", "MIN – MAX", "")
+        heads = ("VERSION", "ÉTAT", "MÉDIANE", "MIN – MAX", "MÉMOIRE MAX", "")
         for c, h in enumerate(heads):
             lbl = _caps(7, C.TEXT_DIM, spacing=1.0)
             lbl.setText(h)
@@ -7920,6 +10234,8 @@ class LabPage(QWidget):
             med = _text_label(9, C.PRI if r["median"] == fastest else C.TEXT, fmt(r["median"]))
             med.setFont(_display(11, QFont.Weight.Bold, tabular=True))
             span = _text_label(8, C.TEXT_MED, f"{fmt(r['min'])} – {fmt(r['max'])}  ·  {r['runs']}×")
+            mem = _text_label(8, C.TEXT_MED, self._api.fmt_mb(r["peak_mb"]) if r.get("peak_mb")
+                              else "—")
             out = QPushButton("voir la sortie")
             out.setFont(_font(7))
             out.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -7927,10 +10243,13 @@ class LabPage(QWidget):
                               f"QPushButton:hover {{ color: {C.WHITE}; }}")
             out.clicked.connect(lambda _=False, t=r["target"], o=r.get("output", ""):
                                 self._console.setPlainText(f"── {t}\n{o}"))
-            for c, w in enumerate((name, state, med, span, out)):
+            for c, w in enumerate((name, state, med, span, mem, out)):
                 self._results.addWidget(w, i, c)
-        self._results.setColumnStretch(4, 1)
+        self._results.setColumnStretch(4, 0)
+        self._results.setColumnStretch(5, 1)
         self._verdict.setText(rec.get("verdict") or self._api.verdict(rec))
+        lab = self._lab()
+        self._charts.set_data(rec, self._api.history(lab, 120) if lab is not None else [])
         self._results_box.show()
 
     def _fill_history(self, lab) -> None:
@@ -8003,11 +10322,16 @@ class MainWindow(QMainWindow):
     _task_end_sig   = pyqtSignal(str, bool)  # (task id, ok) — it finished
     _image_sig      = pyqtSignal(str, str)   # (file path, title) — chart / image
     _open_lab_sig   = pyqtSignal(str)        # (lab folder) — the lab tool's `open`
+    _place_sig      = pyqtSignal(object, str)          # (core.geo.Place, kind) — the globe, #7
+    _route_sig      = pyqtSignal(object, object, str)  # (from, to, kind)
     _open_editor_sig = pyqtSignal(str, str, str)   # (path, request, mode) — the editor tool
     _media_close_sig = pyqtSignal()
     _slow_sig       = pyqtSignal(object)     # dashboard figures read off the UI thread
     _conv_sig       = pyqtSignal(object, str)      # (reopened block or None, note) — another conversation
     _conv_saved_sig = pyqtSignal(str, str, bool)   # (block id, title, the one going on)
+    _caption_sig    = pyqtSignal(str, str, bool)   # (who, text so far, final) — live subtitles
+    _caption_clear_sig = pyqtSignal()
+    _erased_sig     = pyqtSignal()           # memory/my_data.erase_all finished, any thread
 
     def __init__(self):
         super().__init__()
@@ -8043,8 +10367,10 @@ class MainWindow(QMainWindow):
         self.on_open_conversation = None    # callable: (block id) -> None — carry on that one
         self.on_quit = None                 # callable: () -> None — save before the process ends
         self._current_conv = ""             # the block of the conversation going on, once saved
+        self._turn_to_show = None           # (block id, sentence, words) once it is reopened
         self.on_engine_change = None        # callable: () -> None — new session, other AI engine
         self.on_compact       = None        # callable: () -> None — /compact the conversation
+        self.on_persona_change = None       # callable: (key) -> None — style picked in the window
         self._confirm_overlay  = None   # live ConfirmBanner, if one is on screen
         self._compact_overlay  = None   # live CompactBanner, if one is on screen
         self.get_plugins       = None   # callable: () -> list[dict], set by JarvisLive
@@ -8060,6 +10386,7 @@ class MainWindow(QMainWindow):
         self._graph_page: MemoryGraphPage | None = None     # the same
         self._lab_page: LabPage | None = None               # the same
         self._editor_page = None                            # ui_editor.EditorPage, the same
+        self._journal_page = None                           # ui_journal.JournalPage, the same
         self._lecture = None                 # actions.lecture.Lecture while a lecture is heard
         self._lecture_was_muted = False      # the microphone as it was before it
         self._lecture_timer: QTimer | None = None
@@ -8074,6 +10401,9 @@ class MainWindow(QMainWindow):
         self._slow: dict      = {}      # last _gather_slow() result
         self._wake_cache: dict | None = None   # last _wake_state(), off the UI thread
         self._accent_icons: list = []   # (widget, icon, size) drawn in the accent
+        from memory.config_manager import get_reduce_motion
+        self._reduce_motion   = get_reduce_motion()   # pages change at once (#10)
+        self._page_anim       = None    # the _PageTransition playing, if any
 
         central = QWidget()
         central.setStyleSheet(f"background: {C.BG};")
@@ -8082,6 +10412,7 @@ class MainWindow(QMainWindow):
         # Center column: HUD + resizable content panel via QSplitter
         self.hud = HudCanvas(_display)
         self.hud.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.hud.reduce_motion = self._reduce_motion       # the globe jumps instead of turning
         self._content_panel = self._build_content_panel()
         self._quiz_panel = self._build_quiz_panel()
 
@@ -8273,6 +10604,12 @@ class MainWindow(QMainWindow):
         self._hud_cam_stack.addWidget(self._video_cont)
         self._hud_cam_stack.addWidget(self._media_cont)
 
+        # Live subtitles, over the foot of whatever has the centre — the core,
+        # a video or a chart (AMELIORATIONS #14).
+        from memory.config_manager import get_captions
+        self._captions = _CaptionBar(self._hud_cam_stack, _display)
+        self._captions.set_mode(get_captions())
+
         # The task bar sits under the stack, not inside it, so "still
         # working?" is answered even while a video or a chart has the centre.
         self._task_bar = TaskBar()
@@ -8414,6 +10751,14 @@ class MainWindow(QMainWindow):
             lambda: self.on_quit and self.on_quit())
         self._conv_sig.connect(self._show_conversation)
         self._conv_saved_sig.connect(self._on_conversation_saved)
+        self._caption_sig.connect(self._captions.show_caption)
+        self._caption_clear_sig.connect(self._captions.clear)
+        # Everything erased (MES DONNÉES, or the `my_data` tool once the
+        # confirmation was clicked): the figures and the graph start again.
+        from memory import my_data
+        self._my_data_overlay: MyDataOverlay | None = None
+        self._erased_sig.connect(self._after_erase)
+        my_data.subscribe(lambda _result: self._erased_sig.emit())
         self._cam_stream_sig.connect(self._on_cam_stream)
         self._cam_frame_sig.connect(self._on_cam_frame)
         self._wake_btns_sig.connect(self._refresh_wake_btns)
@@ -8429,6 +10774,8 @@ class MainWindow(QMainWindow):
         self._task_end_sig.connect(self._task_bar.finish)
         self._image_sig.connect(self._on_image_show)
         self._open_lab_sig.connect(self._open_lab)
+        self._place_sig.connect(self.hud.show_place)
+        self._route_sig.connect(self.hud.show_route)
         self._open_editor_sig.connect(self._open_editor)
         self._media_close_sig.connect(self._close_media)
         self._cam_stop = threading.Event()
@@ -9295,6 +11642,10 @@ class MainWindow(QMainWindow):
         self._editor_btn = nav("code", "Éditeur",
                                "Un mini VS Code : tes fichiers, un terminal, et Claude pour coder",
                                self._toggle_editor, checkable=True)
+        self._journal_btn = nav("journal", "Journal",
+                                "Tout ce que Jarvis a fait sur cet ordinateur : filtrer, "
+                                "chercher, annuler, exporter",
+                                self._toggle_journal, checkable=True)
         nav("chip", "AI Engine", "Claude or Gemini only, models, usage", self._open_claude_panel)
         self._plug_btn = nav("blocks", "Plugins", "Turn plugins on or off",
                              self._open_plugin_manager)
@@ -9384,7 +11735,29 @@ class MainWindow(QMainWindow):
         pl.addWidget(self._status_dot)
         self._status_word = _caps(8, C.GREEN, spacing=1.6)
         pl.addWidget(self._status_word)
-        grid.addWidget(pill, 0, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+        # Beside it, the response persona in use (#15); a click lists them.
+        self._persona_btn = QPushButton()
+        self._persona_btn.setFixedHeight(30)
+        f = _display(8, QFont.Weight.Bold)
+        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.6)
+        self._persona_btn.setFont(f)
+        self._persona_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._persona_btn.setToolTip("Style des réponses — cliquer pour en changer "
+                                     "(ou dire « passe en mode concis »)")
+        self._persona_btn.setStyleSheet(f"""
+            QPushButton {{ background: {C.PANEL}; color: {C.PURPLE};
+                border: 1px solid {C.BORDER_B}; border-radius: 15px; padding: 0 14px; }}
+            QPushButton:hover {{ border-color: {C.PURPLE}; }}
+        """)
+        self._persona_btn.clicked.connect(self._persona_menu)
+        left = QHBoxLayout()
+        left.setSpacing(8)
+        left.addWidget(pill)
+        left.addWidget(self._persona_btn)
+        grid.addLayout(left, 0, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        from core import persona as _persona
+        self._show_persona(_persona.active())
 
         # Middle: the date over the time, lit.
         mid = QVBoxLayout()
@@ -9447,6 +11820,42 @@ class MainWindow(QMainWindow):
     def _set_user_label(self, user_name: str) -> None:
         name = (user_name or "").strip()
         self._user_btn.setText(f"  {name}  ·  Operator" if name else "  Operator")
+
+    # ── Response persona (AMELIORATIONS #15) ─────────────────────────────────
+
+    def _show_persona(self, key: str) -> None:
+        """The pill says which persona answers."""
+        from core import persona
+        self._persona_btn.setText(f"STYLE · {persona.label(key).upper()}")
+
+    def _persona_menu(self) -> None:
+        from core import persona
+        menu = QMenu(self)
+        menu.setStyleSheet(f"""
+            QMenu {{ background: {C.PANEL2}; color: {C.TEXT};
+                border: 1px solid {C.BORDER_B}; padding: 4px; }}
+            QMenu::item {{ padding: 6px 22px 6px 14px; border-radius: 4px; }}
+            QMenu::item:selected {{ background: {C.PRI_GHO}; color: {C.WHITE}; }}
+            QMenu::indicator {{ width: 0; }}
+        """)
+        current = persona.active()
+        for key, (lbl, _) in persona.PERSONAS.items():
+            act = menu.addAction(("●  " if key == current else "     ") + lbl)
+            act.triggered.connect(lambda _=False, k=key: self._pick_persona(k))
+        btn = self._persona_btn
+        menu.exec(btn.mapToGlobal(QPoint(0, btn.height() + 4)))
+
+    def _pick_persona(self, key: str) -> None:
+        """A persona chosen in the window: saved, shown, and handed to the
+        running session (main.py sends it without reconnecting)."""
+        from core import persona
+        if key == persona.active():
+            return
+        persona.save(key)
+        self._show_persona(key)
+        self._log.append_log(f"SYS: Style des réponses — {persona.label(key)}.")
+        if self.on_persona_change:
+            self.on_persona_change(key)
 
     def _build_footer(self) -> QWidget:
         """The machine on the left, TALK in the middle, STOP and the
@@ -9537,6 +11946,10 @@ class MainWindow(QMainWindow):
         low.addWidget(self._build_llm_card(), stretch=4)
         self._row_low.setFixedHeight(184)
         lay.addWidget(self._row_low)
+        # In the order they light up when coming back here (#10).
+        self._dash_cards = [self._core_card, stage_card,
+                            *self._row_mid.findChildren(Card, options=Qt.FindChildOption.FindDirectChildrenOnly),
+                            *self._row_low.findChildren(Card, options=Qt.FindChildOption.FindDirectChildrenOnly)]
         return w
 
     def _build_core_card(self) -> Card:
@@ -10009,6 +12422,21 @@ class MainWindow(QMainWindow):
             note = f"{note}\nSYS: Résumé — {block['summary']}"
         self._log.show_turns(turns, note)
         self._set_current_conversation(block.get("id", ""), block.get("title", ""))
+        pending, self._turn_to_show = self._turn_to_show, None
+        if pending and pending[0] == block.get("id"):
+            self._log.focus_text(pending[1], pending[2])
+
+    def _open_turn(self, block_id: str, text: str, query: str) -> None:
+        """A sentence found by the memory search: its conversation is
+        reopened (unless it is the one going on) and the Conversation card
+        shows that sentence, the words searched lit (#19)."""
+        from memory.memory_graph import fold
+        words = fold(query).split()
+        if block_id == self._current_conv:
+            self._log.focus_text(text, words)
+            return
+        self._turn_to_show = (block_id, text, words)  # for _show_conversation
+        self._open_conversation(block_id)
 
     def _on_conversation_saved(self, block_id: str, title: str, current: bool) -> None:
         self._log.append_log(f"SYS: « {title} » est enregistrée dans le graphe mémoire.")
@@ -10082,6 +12510,8 @@ class MainWindow(QMainWindow):
         self._wake_sleep_btn.hide()
         self._ptt_btn = row("", self._toggle_ptt, closes=False)
         self._brief_btn = row("", self._toggle_brief, closes=False)
+        self._captions_btn = row("", self._cycle_captions, closes=False)
+        self._update_captions_btn()
         row("FULLSCREEN  ·  F11", self._toggle_fullscreen)
         self._refresh_talk_btns()
 
@@ -10152,15 +12582,38 @@ class MainWindow(QMainWindow):
     def _set_page(self, page: QWidget | None, label: str, btn: QPushButton) -> None:
         """Put `page` in the middle (None: the dashboard), name it under the
         brand and check its line in the navigation column, only that one."""
-        if page is None:
-            self._mode_stack.setCurrentIndex(0)
-        else:
-            self._mode_stack.setCurrentWidget(page)
+        stack = self._mode_stack
+        old = stack.currentWidget()
+        new = stack.widget(0) if page is None else page
+        animate = (old is not new and self.isVisible() and not self._reduce_motion
+                   and stack.width() > 0)
+        before = old.grab() if animate else None     # the leaving page, as it is now
+        stack.setCurrentWidget(new)
         self._sub_lbl.setText(label)
         for b in (self._home_btn, self._dir_btn, self._graph_btn, self._lab_btn,
-                  self._editor_btn):
+                  self._editor_btn, self._journal_btn):
             b.setChecked(b is btn)
         self._apply_page_width()
+        if animate:
+            self._transition(before, new)
+
+    def _transition(self, before: QPixmap, new: QWidget) -> None:
+        """Play the change of page over the stack (#10, _PageTransition)."""
+        if self._page_anim is not None:
+            try:
+                self._page_anim.deleteLater()        # a click during the last one
+            except RuntimeError:
+                pass                                 # it had already finished
+        # The conversation column may just have come or gone (the editor in
+        # PLEIN CADRE): settle the sizes now, so the picture is the right one.
+        self.centralWidget().layout().activate()
+        stack = self._mode_stack
+        new.setGeometry(stack.contentsRect())
+        cards = None
+        if new is stack.widget(0):                   # the Command Center: its cards in turn
+            cards = [QRect(c.mapTo(new, QPoint(0, 0)), c.size())
+                     for c in self._dash_cards if c.isVisible()]
+        self._page_anim = _PageTransition(stack, before, new.grab(), cards)
 
     def _editor_wide(self) -> bool:
         """The editor is on screen in PLEIN CADRE: the conversation column
@@ -10177,6 +12630,29 @@ class MainWindow(QMainWindow):
 
     def _go_home(self):
         self._set_page(None, "COMMAND CENTER", self._home_btn)
+
+    def _open_my_data(self):
+        """MES DONNÉES over the window (AMELIORATIONS #24). Built each time,
+        so the counts it reads are today's."""
+        if self._my_data_overlay is not None:
+            self._my_data_overlay.deleteLater()
+        cw = self.centralWidget()
+        ov = MyDataOverlay(parent=cw)
+        h = min(720, cw.height() - 32)
+        ov.setGeometry((cw.width() - ov.width()) // 2, (cw.height() - h) // 2, ov.width(), h)
+        ov.show()
+        ov.raise_()
+        ov.setFocus()                        # Échap closes it
+        self._my_data_overlay = ov
+
+    def _after_erase(self):
+        """Everything was erased: re-read what the cards and the graph show.
+        main.py starts a new, unsaved conversation and says so in the log."""
+        self._refresh_slow()
+        if self._graph_page is not None:
+            self._graph_page.after_erase()
+        if self._journal_page is not None:
+            self._journal_page.after_erase()
 
     def _toggle_direction(self, checked: bool):
         if checked:
@@ -10219,6 +12695,9 @@ class MainWindow(QMainWindow):
             self._graph_page.back.connect(self._go_home)
             self._graph_page.message.connect(self._log.append_log)
             self._graph_page.conversation_picked.connect(self._open_conversation)
+            self._graph_page.turn_picked.connect(self._open_turn)
+            self._graph_page.my_data.connect(self._open_my_data)
+            self._graph_page.assistant_name = self._assistant_name
             self._graph_page.set_current(self._current_conv)
             self._mode_stack.addWidget(self._graph_page)
         self._set_page(self._graph_page, "GRAPHE MÉMOIRE", self._graph_btn)
@@ -10248,6 +12727,30 @@ class MainWindow(QMainWindow):
         self._set_page(self._lab_page, "LABORATOIRE", self._lab_btn)
         if key:
             self._lab_page.open_lab(key)
+
+    # ── Journal ──────────────────────────────────────────────────────────────
+
+    def _toggle_journal(self, checked: bool):
+        if checked:
+            self._open_journal()
+        else:
+            self._go_home()
+
+    def _open_journal(self):
+        """The JOURNAL page (ui_journal.py, loaded the first time, #50)."""
+        self._close_menu()
+        if self._journal_page is None:
+            try:
+                from ui_journal import JournalPage
+                self._journal_page = JournalPage()
+            except Exception as e:                      # noqa: BLE001 — logged, HUD stays
+                self._log.append_log(f"ERR: Journal unavailable — {e}")
+                self._journal_btn.setChecked(False)
+                return
+            self._journal_page.back.connect(self._go_home)
+            self._journal_page.message.connect(self._log.append_log)
+            self._mode_stack.addWidget(self._journal_page)
+        self._set_page(self._journal_page, "JOURNAL", self._journal_btn)
 
     # ── Éditeur ──────────────────────────────────────────────────────────────
 
@@ -11149,6 +13652,28 @@ class MainWindow(QMainWindow):
         self._brief_btn.setText("MORNING BRIEF: ON" if enabled else "MORNING BRIEF: OFF")
         self._brief_btn.setStyleSheet(_row_style(bool(enabled)))
 
+    # ── Live subtitles ───────────────────────────────────────────────────────
+
+    _CAPTION_LABELS = {"normal": "NORMAL", "large": "GRAND", "off": "OFF"}
+
+    def _cycle_captions(self) -> None:
+        """SOUS-TITRES: NORMAL → GRAND (a demo, a noisy room) → OFF."""
+        from memory.config_manager import CAPTION_MODES, get_captions, save_captions
+        modes = list(CAPTION_MODES)
+        mode = modes[(modes.index(get_captions()) + 1) % len(modes)]
+        save_captions(mode)
+        self._captions.set_mode(mode)
+        self._update_captions_btn()
+
+    def _update_captions_btn(self) -> None:
+        from memory.config_manager import get_captions
+        mode = get_captions()
+        self._captions_btn.setText(f"SOUS-TITRES: {self._CAPTION_LABELS[mode]}")
+        self._captions_btn.setStyleSheet(_row_style(mode != "off"))
+        self._captions_btn.setToolTip(
+            "Ce que vous dites et ce que l'assistant répond s'affiche mot à mot "
+            "sous le cœur. GRAND pour une démo ou une salle bruyante.")
+
     # ── Customization ────────────────────────────────────────────────────────────
 
     def _open_customize(self):
@@ -11156,11 +13681,15 @@ class MainWindow(QMainWindow):
         if self._customize_overlay:
             self._customize_overlay.hide()
         cw = self.centralWidget()
+        from core import persona
+        from memory.config_manager import get_reduce_motion
         ov = CustomizeOverlay(
             cfg.get("assistant_name", "JARVIS") or "JARVIS",
             cfg.get("user_name", ""),
             cfg.get("ui_color", "") or DEFAULT_UI_COLOR,
             cfg.get("voice_name", ""),
+            persona_key=persona.active(),
+            reduce_motion=get_reduce_motion(),
             parent=cw,
         )
         ow, oh = CustomizeOverlay._OW, CustomizeOverlay._OH
@@ -11199,8 +13728,16 @@ class MainWindow(QMainWindow):
         self._live_key = None
 
     def _apply_name_update(self, name: str, user_name: str, ui_color: str = "",
-                           voice: str = ""):
+                           voice: str = "", persona_key: str = "",
+                           reduce_motion: bool | None = None):
         """Update all name/theme-dependent UI elements and persist to config."""
+        if reduce_motion is not None:
+            from memory.config_manager import save_reduce_motion
+            save_reduce_motion(reduce_motion)
+            self._reduce_motion = bool(reduce_motion)
+            self.hud.reduce_motion = self._reduce_motion
+        if persona_key:
+            self._pick_persona(persona_key)     # no-op when unchanged
         self._assistant_name = name.strip() or "JARVIS"
         display = self._assistant_name.upper()
         self.setWindowTitle(f"{display} — {APP_VERSION}")
@@ -11210,6 +13747,9 @@ class MainWindow(QMainWindow):
         self._set_user_label(user_name)
         self._log._ai_name_lc = self._assistant_name.lower()
         self.hud._assistant_name = display
+        self._captions.assistant_name = display
+        if self._graph_page is not None:
+            self._graph_page.assistant_name = self._assistant_name
 
         color_changed = False
         if ui_color:
@@ -11727,6 +14267,14 @@ class JarvisUI:
         self._win.on_compact = cb
 
     @property
+    def on_persona_change(self):
+        return self._win.on_persona_change
+
+    @on_persona_change.setter
+    def on_persona_change(self, cb):
+        self._win.on_persona_change = cb
+
+    @property
     def on_briefing(self):
         return self._win.on_briefing
 
@@ -11840,6 +14388,38 @@ class JarvisUI:
         """Thread-safe: the LABORATOIRE page, on the lab `key` (its folder)."""
         self._win._open_lab_sig.emit(str(key or ""))
 
+    # ── The globe (#7) ────────────────────────────────────────────────────
+    # Thread-safe, and return at once: the name is looked up (core/geo.py)
+    # on a short thread, and nothing happens if it is not a known place.
+    def show_place(self, name: str, kind: str = "") -> None:
+        """Light the town `name` on the globe, labelled `kind` ("Météo"…),
+        and turn the globe to it for 20 s."""
+        def work():
+            from core import geo
+            place = geo.locate(name)
+            if place is not None:
+                self._win._place_sig.emit(place, str(kind or ""))
+        threading.Thread(target=work, daemon=True, name="geo-place").start()
+
+    def show_places_in(self, text: str, kind: str = "") -> None:
+        """The first town NAMED in `text` (a news result) on the globe —
+        core.geo.find_places, careful by design: may light nothing."""
+        def work():
+            from core import geo
+            found = geo.find_places(text, limit=1)
+            if found:
+                self._win._place_sig.emit(found[0], str(kind or ""))
+        threading.Thread(target=work, daemon=True, name="geo-text").start()
+
+    def show_route(self, a: str, b: str, kind: str = "") -> None:
+        """An arc from town `a` to town `b` on the globe."""
+        def work():
+            from core import geo
+            pa, pb = geo.locate(a), geo.locate(b)
+            if pa is not None and pb is not None:
+                self._win._route_sig.emit(pa, pb, str(kind or ""))
+        threading.Thread(target=work, daemon=True, name="geo-route").start()
+
     def open_editor(self, path: str = "", request: str = "", mode: str = "") -> None:
         """Thread-safe: the ÉDITEUR page, on `path`, with `request` for Claude."""
         self._win._open_editor_sig.emit(str(path or ""), str(request or ""), str(mode or ""))
@@ -11856,6 +14436,16 @@ class JarvisUI:
 
     def write_log(self, text: str):
         self._win._log_sig.emit(text)
+
+    def caption(self, who: str, text: str, final: bool = False) -> None:
+        """Thread-safe: live subtitles. `who` is "user" or "assistant", `text`
+        everything they have said in this turn so far; `final` when the turn
+        is over (the subtitle then fades out after 4 s)."""
+        self._win._caption_sig.emit(str(who or ""), str(text or ""), bool(final))
+
+    def clear_captions(self) -> None:
+        """Thread-safe: take the subtitles down at once (an interruption)."""
+        self._win._caption_clear_sig.emit()
 
     def wait_for_api_key(self):
         while not self._win._ready:

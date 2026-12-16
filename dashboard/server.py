@@ -18,6 +18,8 @@ import string
 import time
 from pathlib import Path
 
+from core import journal
+
 _DEPS_OK = False
 try:
     from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
@@ -991,6 +993,9 @@ class DashboardServer:
             else:
                 text = (body.get("text") or "").strip()
             if text:
+                # The JOURNAL page (#50) lists what the phone asked; the tools
+                # the model then runs are journaled by main.py, source "phone".
+                journal.record("phone", "command", {"text": text}, "queued")
                 await self._command_queue.put(text)
                 if self._wake_callback:
                     self._wake_callback()
